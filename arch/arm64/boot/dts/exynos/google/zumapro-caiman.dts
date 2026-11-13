@@ -8,6 +8,7 @@
 
 /dts-v1/;
 
+#include <dt-bindings/gpio/gpio.h>
 #include "zumapro.dtsi"
 #include "zumapro-reserved-memory.dtsi"
 
@@ -77,6 +78,16 @@
 			minor = <1>;
 			pkg_mode = <0>;
 		};
+	};
+
+	/* UFS VCC, switched by gpp0-1 as on stock. */
+	ufs_vcc: regulator-ufs-vcc {
+		compatible = "regulator-fixed";
+		regulator-name = "ufs-vcc";
+		gpio = <&gpp0 1 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		regulator-boot-on;
+		regulator-always-on;
 	};
 };
 
@@ -210,6 +221,19 @@
 };
 
 &sysreg_ufs {
+	status = "okay";
+};
+
+/*
+ * Behind the init's storage guard (only slot B's boot images and userdata
+ * writable), which runs before the disks appear.
+ */
+&ufs {
+	vcc-supply = <&ufs_vcc>;
+	status = "okay";
+};
+
+&ufs_phy {
 	status = "okay";
 };
 
