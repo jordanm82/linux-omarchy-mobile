@@ -8148,6 +8148,12 @@ T:	git https://gitlab.freedesktop.org/drm/misc/kernel.git
 F:	drivers/gpu/drm/gud/
 F:	include/drm/gud.h
 
+DRM DRIVER FOR GOOGLE CM4 PANELS
+M:	Jordan Mauriello <jordan.c.mauriello@gmail.com>
+S:	Maintained
+F:	Documentation/devicetree/bindings/display/panel/google,cm4.yaml
+F:	drivers/gpu/drm/panel/panel-google-cm4.c
+
 DRM DRIVER FOR GOOGLE HK3 PANELS
 M:	Brett-Michael Green <brett@bmgvisualtech.com>
 S:	Maintained
