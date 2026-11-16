@@ -210,6 +210,38 @@
 		regulator-boot-on;
 		regulator-always-on;
 	};
+
+	/* Camera module shared buck (CAM_MVBUCK_EN), enabled per camera probe/driver. */
+	cam_pp1350: regulator-cam-pp1350 {
+		compatible = "regulator-fixed";
+		regulator-name = "pp1350-cam";
+		regulator-min-microvolt = <1350000>;
+		regulator-max-microvolt = <1350000>;
+		startup-delay-us = <2000>;
+		gpio = <&s2mpg15_gpio 2 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		status = "disabled";
+	};
+
+	cam_main_vdig: regulator-cam-main-vdig {
+		compatible = "regulator-fixed";
+		regulator-name = "cam-main-vdig";
+		regulator-min-microvolt = <1050000>;
+		regulator-max-microvolt = <1050000>;
+		gpio = <&s2mpg14_gpio 0 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		status = "disabled";
+	};
+
+	cam_main_ois_vm: regulator-cam-main-ois-vm {
+		compatible = "regulator-fixed";
+		regulator-name = "cam-main-ois-vm";
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+		gpio = <&s2mpg14_gpio 1 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		status = "disabled";
+	};
 };
 
 &{/reserved-memory} {
@@ -249,6 +281,12 @@
 		google,vgpio2ap-sysreg = <&sysreg_vgpio2ap>;
 		wakeup-source;
 
+		s2mpg14_gpio: gpio {
+			compatible = "samsung,s2mpg14-gpio";
+			gpio-controller;
+			#gpio-cells = <2>;
+		};
+
 		regulators {
 			touch_avdd: ldo4m {
 				regulator-name = "touch-avdd";
@@ -271,6 +309,12 @@
 	pmic-2 {
 		compatible = "samsung,s2mpg15-pmic";
 
+		s2mpg15_gpio: gpio {
+			compatible = "samsung,s2mpg15-gpio";
+			gpio-controller;
+			#gpio-cells = <2>;
+		};
+
 		regulators {
 			sensor_3v3: ldo5s {
 				regulator-name = "sensor-3v3";
@@ -278,6 +322,12 @@
 
 			sensor_1v8: ldo7s {
 				regulator-name = "sensor-1v8";
+			};
+
+			cam_vio: ldo12s {
+				regulator-name = "cam-vio";
+				regulator-min-microvolt = <1850000>;
+				regulator-max-microvolt = <1850000>;
 			};
 		};
 	};
@@ -403,7 +453,7 @@
 	status = "okay";
 };
 
-/* The torch: a TI LM3644 flash driver, both LED outputs on one white LED. */
+/* The torch (TI LM3644) and camera PMICs (RT6160 buck-boost, SLG51002 LDOs). */
 &hsi2c4 {
 	clock-frequency = <100000>;
 	pinctrl-names = "default";
@@ -424,6 +474,178 @@
 			/* A dim flashlight, far below the part's and the LED's limits. */
 			led-max-microamp = <75000>;
 		};
+	};
+
+	cam_pmic: pmic@75 {
+		compatible = "dlg,slg51002";
+		reg = <0x75>;
+		dlg,cs-gpios = <&s2mpg15_gpio 0 GPIO_ACTIVE_HIGH>;
+		vin1-2-supply = <&cam_pp3200_bb>;
+		vin3-supply = <&cam_pp3200_bb>;
+		vin4-supply = <&cam_pp3200_bb>;
+		vin5-supply = <&cam_pp3200_bb>;
+		vin6-supply = <&cam_pp1350>;
+		vin7-supply = <&cam_pp1350>;
+		status = "disabled";
+
+		regulators {
+			cam_ldo1: ldo1 {
+				regulator-name = "cam-ldo1";
+				regulator-min-microvolt = <2250000>;
+				regulator-max-microvolt = <2250000>;
+			};
+
+			cam_ldo2: ldo2 {
+				regulator-name = "cam-ldo2";
+				regulator-min-microvolt = <2850000>;
+				regulator-max-microvolt = <2850000>;
+			};
+
+			cam_ldo3: ldo3 {
+				regulator-name = "cam-ldo3";
+				regulator-min-microvolt = <2850000>;
+				regulator-max-microvolt = <2850000>;
+			};
+
+			cam_ldo4: ldo4 {
+				regulator-name = "cam-ldo4";
+				regulator-min-microvolt = <2950000>;
+				regulator-max-microvolt = <2950000>;
+			};
+
+			cam_ldo5: ldo5 {
+				regulator-name = "cam-ldo5";
+				regulator-min-microvolt = <2900000>;
+				regulator-max-microvolt = <2900000>;
+			};
+
+			cam_ldo6: ldo6 {
+				regulator-name = "cam-ldo6";
+				regulator-min-microvolt = <1150000>;
+				regulator-max-microvolt = <1150000>;
+			};
+
+			cam_ldo7: ldo7 {
+				regulator-name = "cam-ldo7";
+				regulator-min-microvolt = <1150000>;
+				regulator-max-microvolt = <1150000>;
+			};
+		};
+	};
+
+	cam_pp3200_bb: buckboost@77 {
+		compatible = "richtek,rt6160";
+		reg = <0x77>;
+		enable-gpios = <&s2mpg15_gpio 1 GPIO_ACTIVE_HIGH>;
+		regulator-name = "pp3200-cam-bb";
+		regulator-min-microvolt = <3200000>;
+		regulator-max-microvolt = <3200000>;
+		regulator-enable-ramp-delay = <2000>;
+		regulator-initial-mode = <1>;
+		status = "disabled";
+	};
+};
+
+/*
+ * Camera power-test probes (bring-up only, disabled until enabled by an
+ * overlay): ultrawide module on hsi2c2 (sensor 0x1a, EEPROM 0x50) and rear main
+ * module on hsi2c5 (sensor 0x3d).
+ */
+&hsi2c2 {
+	clock-frequency = <1000000>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&hsi2c2_bus>;
+	status = "disabled";
+
+	cam_uw_probe: camera@1a {
+		compatible = "google,gs201-camera-power-test";
+		reg = <0x1a>;
+		clocks = <&cmu_top CLK_DOUT_CIS_CLK0>;
+		assigned-clocks = <&cmu_top CLK_MOUT_CIS_CLK0>,
+				  <&cmu_top CLK_DOUT_CIS_CLK0>;
+		assigned-clock-parents = <&oscclk>;
+		assigned-clock-rates = <0>, <24576000>;
+		pinctrl-names = "on", "off";
+		pinctrl-0 = <&cam_uw_mclk_on>;
+		pinctrl-1 = <&cam_uw_mclk_off>;
+		reset-gpios = <&gpp4 2 GPIO_ACTIVE_LOW>;
+		google,supply-names = "pp3200", "pp1350", "dvdd", "avdd",
+				      "dovdd", "afvm";
+		pp3200-supply = <&cam_pp3200_bb>;
+		pp1350-supply = <&cam_pp1350>;
+		dvdd-supply = <&cam_ldo6>;
+		avdd-supply = <&cam_ldo2>;
+		dovdd-supply = <&cam_vio>;
+		afvm-supply = <&cam_ldo4>;
+		google,supply-on-delays-us = <0 0 0 0 1000 8000>;
+		google,supply-off-delays-us = <2000 7000 0 0 0 1000>;
+		google,mclk-delay-us = <5000>;
+		google,reset-delay-us = <5000>;
+		google,readable-registers = <0x0016 0x0017 0x0018 0x0000>;
+		status = "disabled";
+	};
+
+	cam_uw_eeprom_probe: eeprom@50 {
+		compatible = "google,gs201-camera-power-test";
+		reg = <0x50>;
+		clocks = <&cmu_top CLK_DOUT_CIS_CLK0>;
+		pinctrl-names = "on", "off";
+		pinctrl-0 = <&cam_uw_mclk_on>;
+		pinctrl-1 = <&cam_uw_mclk_off>;
+		reset-gpios = <&gpp4 2 GPIO_ACTIVE_LOW>;
+		google,supply-names = "pp3200", "pp1350", "dvdd", "avdd",
+				      "dovdd", "afvm";
+		pp3200-supply = <&cam_pp3200_bb>;
+		pp1350-supply = <&cam_pp1350>;
+		dvdd-supply = <&cam_ldo6>;
+		avdd-supply = <&cam_ldo2>;
+		dovdd-supply = <&cam_vio>;
+		afvm-supply = <&cam_ldo4>;
+		google,supply-on-delays-us = <0 0 0 0 1000 8000>;
+		google,supply-off-delays-us = <2000 7000 0 0 0 1000>;
+		google,mclk-delay-us = <5000>;
+		google,reset-delay-us = <5000>;
+		google,readable-registers = <0x0000 0x0001>;
+		status = "disabled";
+	};
+};
+
+&hsi2c5 {
+	clock-frequency = <1000000>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&hsi2c5_bus>;
+	status = "disabled";
+
+	cam_main_probe: camera@3d {
+		compatible = "google,gs201-camera-power-test";
+		reg = <0x3d>;
+		clocks = <&cmu_top CLK_DOUT_CIS_CLK3>;
+		assigned-clocks = <&cmu_top CLK_MOUT_CIS_CLK3>,
+				  <&cmu_top CLK_DOUT_CIS_CLK3>;
+		assigned-clock-parents = <&oscclk>;
+		assigned-clock-rates = <0>, <24576000>;
+		pinctrl-names = "on", "off";
+		pinctrl-0 = <&cam_main_mclk_on>;
+		pinctrl-1 = <&cam_main_mclk_off>;
+		reset-gpios = <&gpp10 2 GPIO_ACTIVE_LOW>;
+		google,supply-names = "pp3200", "pp1350", "avana", "vdig",
+				      "dovdd", "oisavdd", "afvm", "oisvm";
+		pp3200-supply = <&cam_pp3200_bb>;
+		pp1350-supply = <&cam_pp1350>;
+		avana-supply = <&cam_ldo1>;
+		vdig-supply = <&cam_main_vdig>;
+		dovdd-supply = <&cam_vio>;
+		oisavdd-supply = <&cam_ldo5>;
+		afvm-supply = <&cam_ldo4>;
+		oisvm-supply = <&cam_main_ois_vm>;
+		google,supply-on-delays-us = <0 0 1000 1000 1000 0 0 1000>;
+		google,supply-off-delays-us = <2000 7000 1000 1000 1000 1000 0 0>;
+		google,mclk-delay-us = <9000>;
+		google,reset-delay-us = <1000>;
+		google,reset-before-mclk;
+		google,readable-registers = <0x0000 0x0002>;
+		google,reg-value-bytes = <2>;
+		status = "disabled";
 	};
 };
 
@@ -710,10 +932,54 @@
 		samsung,pin-drv = <0>;
 	};
 
+	cam_main_mclk_off: cam-main-mclk-off-pins {
+		samsung,pins = "gpp9-0";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_OUTPUT>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_DOWN>;
+		samsung,pin-val = <0>;
+		samsung,pin-drv = <2>;
+	};
+
+	cam_main_mclk_on: cam-main-mclk-on-pins {
+		samsung,pins = "gpp9-0";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_2>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
+		samsung,pin-drv = <2>;
+	};
+
+	cam_uw_mclk_off: cam-uw-mclk-off-pins {
+		samsung,pins = "gpp3-0";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_OUTPUT>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_DOWN>;
+		samsung,pin-val = <0>;
+		samsung,pin-drv = <2>;
+	};
+
+	cam_uw_mclk_on: cam-uw-mclk-on-pins {
+		samsung,pins = "gpp3-0";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_2>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
+		samsung,pin-drv = <2>;
+	};
+
+	hsi2c2_bus: hsi2c2-bus-pins {
+		samsung,pins = "gpp4-0", "gpp4-1";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_3>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_UP>;
+		samsung,pin-drv = <0>;
+	};
+
 	hsi2c4_bus: hsi2c4-bus-pins {
 		samsung,pins = "gpp8-0", "gpp8-1";
 		samsung,pin-function = <EXYNOS_PIN_FUNC_3>;
 		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
+		samsung,pin-drv = <0>;
+	};
+
+	hsi2c5_bus: hsi2c5-bus-pins {
+		samsung,pins = "gpp10-0", "gpp10-1";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_3>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_UP>;
 		samsung,pin-drv = <0>;
 	};
 
