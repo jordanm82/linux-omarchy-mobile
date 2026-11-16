@@ -35,6 +35,27 @@ properties:
 
   wakeup-source: true
 
+  gpio:
+    type: object
+    description:
+      The PMIC's six general purpose pins.
+
+    properties:
+      compatible:
+        const: samsung,s2mpg14-gpio
+
+      gpio-controller: true
+
+      '#gpio-cells':
+        const: 2
+
+    required:
+      - compatible
+      - gpio-controller
+      - '#gpio-cells'
+
+    additionalProperties: false
+
   regulators:
     type: object
     $ref: /schemas/regulator/samsung,s2mpg14-regulator.yaml
