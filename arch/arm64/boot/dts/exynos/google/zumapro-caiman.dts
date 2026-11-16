@@ -170,6 +170,26 @@
 		};
 	};
 
+	/* S2MPG15 BUCKA ("SA"), always on for the speaker amplifiers' VA pins. */
+	amp_va: regulator-amp-va {
+		compatible = "regulator-fixed";
+		regulator-name = "amp-va";
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+		regulator-boot-on;
+		regulator-always-on;
+	};
+
+	/* The speaker amplifiers' VP pins sit directly on VSYS. */
+	amp_vp: regulator-amp-vp {
+		compatible = "regulator-fixed";
+		regulator-name = "amp-vp";
+		regulator-min-microvolt = <4200000>;
+		regulator-max-microvolt = <4200000>;
+		regulator-boot-on;
+		regulator-always-on;
+	};
+
 	/* UFS VCC, switched by gpp0-1 as on stock. */
 	ufs_vcc: regulator-ufs-vcc {
 		compatible = "regulator-fixed";
@@ -588,6 +608,13 @@
 &pinctrl_custom_alive {
 	status = "okay";
 
+	amp_bottom_cs: amp-bottom-cs-pins {
+		samsung,pins = "gpn1-0";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_OUTPUT>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
+		samsung,pin-drv = <1>;
+	};
+
 	bt_power: bt-power-pins {
 		samsung,pins = "gpn8-0", "gpn9-0";
 		samsung,pin-function = <EXYNOS_PIN_FUNC_OUTPUT>;
@@ -599,6 +626,18 @@
 &pinctrl_far_alive {
 	status = "okay";
 
+	amp_bottom_irq: amp-bottom-irq-pins {
+		samsung,pins = "gpa7-2";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
+	};
+
+	amp_top_irq: amp-top-irq-pins {
+		samsung,pins = "gpa5-5";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
+	};
+
 	bt_host_wake: bt-host-wake-pins {
 		samsung,pins = "gpa5-6";
 		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
@@ -608,6 +647,13 @@
 
 &pinctrl_hsi1 {
 	status = "okay";
+
+	amp_bottom_rst: amp-bottom-rst-pins {
+		samsung,pins = "gph2-1";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_OUTPUT>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
+		samsung,pin-drv = <0>;
+	};
 
 	haptic_reset: haptic-reset-pins {
 		samsung,pins = "gph2-3";
@@ -656,6 +702,13 @@
 
 &pinctrl_peric0 {
 	status = "okay";
+
+	amp_top_rst: amp-top-rst-pins {
+		samsung,pins = "gpp6-3";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_OUTPUT>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
+		samsung,pin-drv = <0>;
+	};
 
 	hsi2c4_bus: hsi2c4-bus-pins {
 		samsung,pins = "gpp8-0", "gpp8-1";
@@ -709,6 +762,66 @@
 
 &reboot_mode {
 	status = "okay";
+};
+
+/*
+ * Speaker amplifiers: two Cirrus Logic CS35L41 (revision B2) on HSI0 USI1 SPI
+ * (spi19), matching stock caiman's GPIOs and boost components. Boost peak
+ * current stays capped at 2.5 A until speaker calibration and thermal curves
+ * are verified; cirrus,dsp-no-hibernate avoids stalling stock protection fw.
+ */
+&spi19 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&amp_bottom_cs>;
+	cs-gpios = <0>, <&gpn1 0 GPIO_ACTIVE_LOW>;
+	num-cs = <2>;
+	status = "okay";
+
+	amp_top: amplifier@0 {
+		compatible = "cirrus,cs35l41";
+		reg = <0>;
+		#sound-dai-cells = <1>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&amp_top_irq &amp_top_rst>;
+		interrupts-extended = <&gpa5 5 IRQ_TYPE_LEVEL_LOW>;
+		reset-gpios = <&gpp6 3 GPIO_ACTIVE_HIGH>;
+		VA-supply = <&amp_va>;
+		VP-supply = <&amp_vp>;
+		sound-name-prefix = "Top";
+		cirrus,subsystem-id = "caiman";
+		cirrus,boost-type = <0>;
+		cirrus,boost-peak-milliamp = <2500>;
+		cirrus,boost-ind-nanohenry = <1000>;
+		cirrus,boost-cap-microfarad = <4>;
+		cirrus,asp-sdout-hiz = <3>;
+		cirrus,dsp-no-hibernate;
+		cirrus,gpio2-src-select = <4>;
+		cirrus,gpio2-output-enable;
+		spi-max-frequency = <25000000>;
+	};
+
+	amp_bottom: amplifier@1 {
+		compatible = "cirrus,cs35l41";
+		reg = <1>;
+		#sound-dai-cells = <1>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&amp_bottom_irq &amp_bottom_rst>;
+		interrupts-extended = <&gpa7 2 IRQ_TYPE_LEVEL_LOW>;
+		reset-gpios = <&gph2 1 GPIO_ACTIVE_HIGH>;
+		VA-supply = <&amp_va>;
+		VP-supply = <&amp_vp>;
+		sound-name-prefix = "Bottom";
+		cirrus,subsystem-id = "caiman";
+		cirrus,boost-type = <0>;
+		cirrus,boost-peak-milliamp = <2500>;
+		cirrus,boost-ind-nanohenry = <1000>;
+		cirrus,boost-cap-microfarad = <4>;
+		cirrus,asp-sdout-hiz = <3>;
+		cirrus,dsp-no-hibernate;
+		cirrus,gpio2-src-select = <4>;
+		cirrus,gpio2-output-enable;
+		spi-max-frequency = <25000000>;
+	};
 };
 
 /* The touchscreen on USI2's dedicated pads: native CS0, SPI mode 0. */
@@ -814,6 +927,10 @@
 };
 
 &usbdrd_phy {
+	status = "okay";
+};
+
+&usi1_hsi0 {
 	status = "okay";
 };
 
