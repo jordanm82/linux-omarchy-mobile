@@ -384,7 +384,19 @@ static void s3c64xx_spi_set_cs(struct spi_device *spi, bool enable)
 	}
 
 	if (enable) {
-		if (!(sdd->port_conf->quirks & S3C64XX_SPI_QUIRK_CS_AUTO)) {
+		if (sdd->port_conf->manual_native_cs && spi_is_csgpiod(spi)) {
+			u32 ssel = readl(sdd->regs + S3C64XX_SPI_CS_REG);
+
+			/*
+			 * On ports whose native CS belongs to another slave, keep
+			 * native CS deasserted with auto mode so the shifter runs
+			 * while a GPIO CS addresses this slave.
+			 */
+			ssel |= (S3C64XX_SPI_CS_AUTO |
+				 S3C64XX_SPI_CS_NSC_CNT_2 |
+				 S3C64XX_SPI_CS_SIG_INACT);
+			writel(ssel, sdd->regs + S3C64XX_SPI_CS_REG);
+		} else if (!(sdd->port_conf->quirks & S3C64XX_SPI_QUIRK_CS_AUTO)) {
 			writel(0, sdd->regs + S3C64XX_SPI_CS_REG);
 		} else {
 			u32 ssel = readl(sdd->regs + S3C64XX_SPI_CS_REG);
