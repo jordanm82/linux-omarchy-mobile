@@ -42,4 +42,10 @@
  */
 #define S2MPG14_VGPIO2AP_INTC0_IPEND	0x290
 
+/* GPIO registers (ACPM access type 0x0c) */
+#define S2MPG14_GPIO_STATUS		0x04
+#define S2MPG14_GPIO_0_SET		0x05
+#define S2MPG14_GPIO_NUM		6
+#define S2MPG14_GPIO_5_SET		(S2MPG14_GPIO_0_SET + S2MPG14_GPIO_NUM - 1)
+
 #endif /* __LINUX_MFD_S2MPG14_H */
