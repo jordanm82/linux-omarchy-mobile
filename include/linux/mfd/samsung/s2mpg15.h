@@ -14,6 +14,7 @@
 #define S2MPG15_PMIC_L11S_CTRL		0x39
 #define S2MPG15_PMIC_L12S_CTRL		0x3a
 #define S2MPG15_PMIC_L15S_CTRL		0x3d
+#define S2MPG15_PMIC_L22S_CTRL		0x44
 
 /* GPIO registers (ACPM access type 0x0c) */
 #define S2MPG15_GPIO_STATUS0		0x06
