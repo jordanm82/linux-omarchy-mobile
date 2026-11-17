@@ -76,27 +76,53 @@
 #define CSIS_MIN_LANE_RATE	80000000ULL
 #define CSIS_MAX_LANE_RATE	6500000000ULL
 
+struct gs201_csis;
+
+struct gs201_csis_soc {
+	bool has_loch;
+	unsigned int max_link;
+	unsigned int max_ctx;
+	unsigned int dma_bits;
+	int (*route)(struct gs201_csis *csis);
+	void (*unroute)(struct gs201_csis *csis);
+	void (*wdma_start)(struct gs201_csis *csis);
+	void (*wdma_stop)(struct gs201_csis *csis);
+	void (*set_addr)(struct gs201_csis *csis, dma_addr_t addr);
+	irqreturn_t (*wdma_irq)(int irq, void *data);
+};
+
 struct gs201_csis_format {
 	u32 code;
 	u32 fourcc;
 	u8 data_type;
 	u8 bpp;
 	u8 wdma_fmt;
+	u8 loch_fmt;
+	u8 bayer_fmt;
 };
 
-#define CSIS_FMT(_code, _fourcc, _dt, _bpp, _wdma) { \
+#define CSIS_FMT(_code, _fourcc, _dt, _bpp, _wdma, _loch, _bayer) { \
 	.code = MEDIA_BUS_FMT_##_code, .fourcc = V4L2_PIX_FMT_##_fourcc, \
-	.data_type = _dt, .bpp = _bpp, .wdma_fmt = _wdma }
+	.data_type = _dt, .bpp = _bpp, .wdma_fmt = _wdma, \
+	.loch_fmt = _loch, .bayer_fmt = _bayer }
 
 static const struct gs201_csis_format gs201_csis_formats[] = {
-	CSIS_FMT(SRGGB10_1X10, SRGGB10P, MIPI_CSI2_DT_RAW10, 10, CSIS_WDMA_FMT_RAW10),
-	CSIS_FMT(SGRBG10_1X10, SGRBG10P, MIPI_CSI2_DT_RAW10, 10, CSIS_WDMA_FMT_RAW10),
-	CSIS_FMT(SGBRG10_1X10, SGBRG10P, MIPI_CSI2_DT_RAW10, 10, CSIS_WDMA_FMT_RAW10),
-	CSIS_FMT(SBGGR10_1X10, SBGGR10P, MIPI_CSI2_DT_RAW10, 10, CSIS_WDMA_FMT_RAW10),
-	CSIS_FMT(SRGGB8_1X8, SRGGB8, MIPI_CSI2_DT_RAW8, 8, CSIS_WDMA_FMT_RAW8),
-	CSIS_FMT(SGRBG8_1X8, SGRBG8, MIPI_CSI2_DT_RAW8, 8, CSIS_WDMA_FMT_RAW8),
-	CSIS_FMT(SGBRG8_1X8, SGBRG8, MIPI_CSI2_DT_RAW8, 8, CSIS_WDMA_FMT_RAW8),
-	CSIS_FMT(SBGGR8_1X8, SBGGR8, MIPI_CSI2_DT_RAW8, 8, CSIS_WDMA_FMT_RAW8),
+	CSIS_FMT(SRGGB10_1X10, SRGGB10P, MIPI_CSI2_DT_RAW10, 10,
+		 CSIS_WDMA_FMT_RAW10, ZUMAPRO_LOCH_FMT_RAW10, ZUMAPRO_LOCH_BAYER_FMT_RAW10P),
+	CSIS_FMT(SGRBG10_1X10, SGRBG10P, MIPI_CSI2_DT_RAW10, 10,
+		 CSIS_WDMA_FMT_RAW10, ZUMAPRO_LOCH_FMT_RAW10, ZUMAPRO_LOCH_BAYER_FMT_RAW10P),
+	CSIS_FMT(SGBRG10_1X10, SGBRG10P, MIPI_CSI2_DT_RAW10, 10,
+		 CSIS_WDMA_FMT_RAW10, ZUMAPRO_LOCH_FMT_RAW10, ZUMAPRO_LOCH_BAYER_FMT_RAW10P),
+	CSIS_FMT(SBGGR10_1X10, SBGGR10P, MIPI_CSI2_DT_RAW10, 10,
+		 CSIS_WDMA_FMT_RAW10, ZUMAPRO_LOCH_FMT_RAW10, ZUMAPRO_LOCH_BAYER_FMT_RAW10P),
+	CSIS_FMT(SRGGB8_1X8, SRGGB8, MIPI_CSI2_DT_RAW8, 8,
+		 CSIS_WDMA_FMT_RAW8, ZUMAPRO_LOCH_FMT_RAW8, ZUMAPRO_LOCH_BAYER_FMT_RAW8),
+	CSIS_FMT(SGRBG8_1X8, SGRBG8, MIPI_CSI2_DT_RAW8, 8,
+		 CSIS_WDMA_FMT_RAW8, ZUMAPRO_LOCH_FMT_RAW8, ZUMAPRO_LOCH_BAYER_FMT_RAW8),
+	CSIS_FMT(SGBRG8_1X8, SGBRG8, MIPI_CSI2_DT_RAW8, 8,
+		 CSIS_WDMA_FMT_RAW8, ZUMAPRO_LOCH_FMT_RAW8, ZUMAPRO_LOCH_BAYER_FMT_RAW8),
+	CSIS_FMT(SBGGR8_1X8, SBGGR8, MIPI_CSI2_DT_RAW8, 8,
+		 CSIS_WDMA_FMT_RAW8, ZUMAPRO_LOCH_FMT_RAW8, ZUMAPRO_LOCH_BAYER_FMT_RAW8),
 };
 
 struct gs201_csis_buffer {
@@ -133,6 +159,7 @@ struct gs201_csis_stats {
 
 struct gs201_csis {
 	struct device *dev;
+	const struct gs201_csis_soc *soc;
 	void __iomem *link;
 	void __iomem *dma;
 	void __iomem *wdma;
@@ -140,8 +167,10 @@ struct gs201_csis {
 	struct phy *phy;
 	struct clk *cam_clk;		/* optional: ACPM CAM DVFS domain */
 	struct clk *int_clk;		/* optional: ACPM INT (bus) DVFS domain */
+	struct clk *ispfe_clk;		/* optional: zumapro ISPFE NOC clock */
 	unsigned long cam_rate_old;
 	unsigned long int_rate_old;
+	unsigned long ispfe_rate_old;
 	u32 sc_con_saved[CSIS_SYSREG_SC_CON_NUM];
 	u32 ebuf_in_saved;
 	u32 link_sel_saved;
@@ -151,6 +180,9 @@ struct gs201_csis {
 	unsigned int ebuf;
 	unsigned int wdma_ch;
 	bool dma_on;
+	bool loch_started;
+	void *sq_cpu;
+	dma_addr_t sq_dma;
 	unsigned int wdma_arm;		/* link frame ends left before the WDMA starts */
 	bool cphy;			/* the link's endpoint is C-PHY */
 	bool lrte_epd;			/* the sensor sends LRTE packet delimiters */
@@ -236,6 +268,10 @@ static unsigned int int_khz = 400000;
 module_param(int_khz, uint, 0644);
 MODULE_PARM_DESC(int_khz, "INT (bus) DVFS rate in kHz while the WDMA runs (0: leave it)");
 
+static unsigned int ispfe_khz = 663552;
+module_param(ispfe_khz, uint, 0644);
+MODULE_PARM_DESC(ispfe_khz, "ISPFE NOC clock rate in kHz while streaming on zumapro (0: leave it)");
+
 /*
  * Bring-up, for the full-resolution LASTADDR errors (CAMERA-PLAN.md
  * CAM5.2c): the line stride alignment, and the channel control value at
@@ -300,13 +336,12 @@ module_param(wdma_line_irq, bool, 0644);
 MODULE_PARM_DESC(wdma_line_irq, "Count WDMA line ends per channel (bring-up; many interrupts)");
 
 /*
- * Bring-up: the link channels' pixel mode (13:12 of the channel config;
- * stock uses quad, 2), to try how a C-PHY link hands its lines to the
- * WDMA.
+ * The link channels' pixel mode (13:12 of the channel config): quad (2) on
+ * gs201, octa (3) on zumapro LoCH. -1 selects the SoC default.
  */
-static unsigned int pixel_mode = CSIS_ISPCFG_PIXEL_MODE_QUAD;
-module_param(pixel_mode, uint, 0644);
-MODULE_PARM_DESC(pixel_mode, "Link channel pixel mode, 0-3 (bring-up; default 2, quad)");
+static int pixel_mode = -1;
+module_param(pixel_mode, int, 0644);
+MODULE_PARM_DESC(pixel_mode, "Link channel pixel mode, 0-3 (-1: SoC default)");
 
 /*
  * Bring-up: start the WDMA channel only at the link's Nth frame end after
@@ -582,10 +617,13 @@ static void gs201_csis_link_start(struct gs201_csis *csis,
 		bool used = ch == 0 || (ch == 1 && ch1_vc != CSIS_ISPCFG_VC_PARKED);
 		u32 dt = used ? f->data_type : CSIS_ISPCFG_DT_UNUSED;
 		u32 vc = ch == 0 ? ch0_vc : ch == 1 ? ch1_vc : CSIS_ISPCFG_VC_PARKED;
+		u32 pmode = pixel_mode >= 0 ? pixel_mode :
+			    (csis->soc->has_loch ? CSIS_ISPCFG_PIXEL_MODE_OCTA :
+			     CSIS_ISPCFG_PIXEL_MODE_QUAD);
 
 		link_write(csis, CSIS_ISP_CONFIG_CH(ch), cfg_keep[ch] |
 			   FIELD_PREP(CSIS_ISPCFG_DATAFORMAT, dt) |
-			   FIELD_PREP(CSIS_ISPCFG_PIXEL_MODE, pixel_mode & 3) |
+			   FIELD_PREP(CSIS_ISPCFG_PIXEL_MODE, pmode & 3) |
 			   FIELD_PREP(CSIS_ISPCFG_VC, vc));
 		link_write(csis, CSIS_ISP_RESOL_CH(ch), !used ? 0 :
 			   FIELD_PREP(CSIS_ISP_RESOL_V, mf->height) |
@@ -834,7 +872,21 @@ static irqreturn_t gs201_csis_link_irq(int irq, void *data)
 		csis->stats.frame_start++;
 	if (src1 & CSIS_INT1_FRAME_END) {
 		csis->stats.frame_end++;
-		if (csis->wdma_arm && !--csis->wdma_arm) {
+		if (csis->soc->has_loch && csis->stats.frame_end == 3) {
+			dev_info(csis->dev,
+				 "LoCH %u live@FE3: INT_ISR/IER/IMR=%08x/%08x/%08x PROC_ISR/IER/IMR=%08x/%08x/%08x ERR=%08x AXI=%08x STRM=%08x\n",
+				 csis->ctx_id,
+				 readl(csis->dma + ZUMAPRO_CSIS_LOCH_INT_ISR),
+				 readl(csis->dma + ZUMAPRO_CSIS_LOCH_INT_IER),
+				 readl(csis->dma + ZUMAPRO_CSIS_LOCH_INT_IMR),
+				 wdma_read(csis, ZUMAPRO_LOCH_PROC_ISR),
+				 wdma_read(csis, ZUMAPRO_LOCH_PROC_IER),
+				 wdma_read(csis, ZUMAPRO_LOCH_PROC_IMR),
+				 wdma_read(csis, ZUMAPRO_LOCH_ERR_ISR),
+				 wdma_read(csis, 0x2d4),
+				 wdma_read(csis, 0x0b0));
+		}
+		if (!csis->soc->has_loch && csis->wdma_arm && !--csis->wdma_arm) {
 			wdma_ch_write(csis, CSIS_WDMA_CTRL, wdma_ctrl | CSIS_WDMA_CTRL_EN);
 			csis->stats.wdma_started_at = csis->stats.frame_end;
 		}
@@ -866,8 +918,20 @@ static void gs201_csis_next_buffer(struct gs201_csis *csis)
 	if (csis->next) {
 		list_del(&csis->next->list);
 		if (csis->dma_on)
-			gs201_csis_wdma_set_addr(csis, csis->next->addr);
+			csis->soc->set_addr(csis, csis->next->addr);
 	}
+}
+
+static void gs201_csis_complete_buf(struct gs201_csis *csis,
+				    struct gs201_csis_buffer *buf, bool error)
+{
+	if (!buf)
+		return;
+	buf->vb.vb2_buf.timestamp = ktime_get_ns();
+	buf->vb.sequence = csis->sequence++;
+	buf->vb.field = V4L2_FIELD_NONE;
+	vb2_buffer_done(&buf->vb.vb2_buf,
+			error && !keep_failed ? VB2_BUF_STATE_ERROR : VB2_BUF_STATE_DONE);
 }
 
 static irqreturn_t gs201_csis_wdma_irq(int irq, void *data)
@@ -978,22 +1042,257 @@ static irqreturn_t gs201_csis_wdma_irq(int irq, void *data)
 
 	spin_unlock(&csis->slock);
 
-	if (failed) {
-		failed->vb.vb2_buf.timestamp = ktime_get_ns();
-		failed->vb.sequence = csis->sequence++;
-		failed->vb.field = V4L2_FIELD_NONE;
-		vb2_buffer_done(&failed->vb.vb2_buf, keep_failed ?
-				VB2_BUF_STATE_DONE : VB2_BUF_STATE_ERROR);
+	gs201_csis_complete_buf(csis, failed, true);
+	gs201_csis_complete_buf(csis, done, !!(src & CSIS_WDMA_INT_ERRORS));
+
+	return IRQ_HANDLED;
+}
+
+/* -----------------------------------------------------------------------------
+ * Hardware: zumapro ISP-FE CSIS LoCH
+ */
+
+static void zumapro_loch_set_addr(struct gs201_csis *csis, dma_addr_t addr)
+{
+	u32 lsb = lower_32_bits(addr);
+	u32 msb = upper_32_bits(addr) & 0xf;
+	unsigned int i;
+
+	for (i = 0; i < 32; i++) {
+		wdma_write(csis, ZUMAPRO_LOCH_BAYER_ADDR_LSB + 8 * i, lsb);
+		wdma_write(csis, ZUMAPRO_LOCH_BAYER_ADDR_MSB + 8 * i, msb);
+	}
+	if (csis->loch_started) {
+		wdma_write(csis, ZUMAPRO_LOCH_WDMA_CTX_EN, BIT(0));
+		wdma_write(csis, ZUMAPRO_LOCH_WDMA_CFG_EN, BIT(0));
+	}
+}
+
+static int zumapro_loch_route(struct gs201_csis *csis)
+{
+	return 0;
+}
+
+static void zumapro_loch_unroute(struct gs201_csis *csis)
+{
+}
+
+static void zumapro_loch_abort(struct gs201_csis *csis)
+{
+	u32 bit = BIT(csis->ctx_id);
+	u32 val;
+
+	if (!wdma_read(csis, ZUMAPRO_LOCH_EN_STATUS) &&
+	    !(readl(csis->dma + ZUMAPRO_CSIS_LOCH_EN) & bit) &&
+	    !(readl(csis->dma + ZUMAPRO_CSIS_LOCH_ABORT) & bit))
+		return;
+
+	/* Aborts are ignored unless LoCH is enabled first. */
+	writel(bit, csis->dma + ZUMAPRO_CSIS_LOCH_EN_SET);
+	wdma_write(csis, ZUMAPRO_LOCH_ABT_ISR, ZUMAPRO_LOCH_ABT_ALL);
+	writel(bit, csis->dma + ZUMAPRO_CSIS_LOCH_ABORT);
+	if (readl_poll_timeout(csis->wdma + ZUMAPRO_LOCH_ABT_ISR, val,
+			       (val & ZUMAPRO_LOCH_ABT_DONE) ||
+			       !wdma_read(csis, ZUMAPRO_LOCH_EN_STATUS),
+			       100, 50000))
+		dev_warn(csis->dev, "LoCH %u: abort timeout (ABT_ISR=%#x EN_STATUS=%#x)\n",
+			 csis->ctx_id, val, wdma_read(csis, ZUMAPRO_LOCH_EN_STATUS));
+	writel(readl(csis->dma + ZUMAPRO_CSIS_LOCH_ABORT) & ~bit,
+	       csis->dma + ZUMAPRO_CSIS_LOCH_ABORT);
+	wdma_write(csis, ZUMAPRO_LOCH_ABT_ISR, ZUMAPRO_LOCH_ABT_ALL);
+	writel(bit, csis->dma + ZUMAPRO_CSIS_LOCH_EN_CLR);
+}
+
+static void zumapro_loch_start(struct gs201_csis *csis)
+{
+	u32 proc_bits = ZUMAPRO_LOCH_PROC_SOF | ZUMAPRO_LOCH_PROC_EOF |
+			ZUMAPRO_LOCH_PROC_DMA_DONE | ZUMAPRO_LOCH_PROC_FRAME_DONE;
+	u32 bit = BIT(csis->ctx_id);
+	u32 max_rows = csis->pix.sizeimage / csis->pix.bytesperline;
+	u32 rows = wdma_rows && wdma_rows < max_rows ? wdma_rows : max_rows;
+	unsigned long flags;
+	u32 val;
+
+	zumapro_loch_abort(csis);
+
+	writel(bit, csis->dma + ZUMAPRO_CSIS_FRAME_ID_CLR);
+	wdma_write(csis, ZUMAPRO_LOCH_PROC_ISR, ~0u);
+	wdma_write(csis, ZUMAPRO_LOCH_ERR_ISR, ~0u);
+	wdma_write(csis, ZUMAPRO_LOCH_ABT_ISR, ZUMAPRO_LOCH_ABT_ALL);
+	wdma_write(csis, ZUMAPRO_LOCH_MISS_CLR, 0);
+	wdma_write(csis, ZUMAPRO_LOCH_CFG_MISS, ~0u);
+	wdma_write(csis, ZUMAPRO_LOCH_STRM_ERR, ~0u);
+	wdma_write(csis, ZUMAPRO_LOCH_AXI_ERR, ~0u);
+	writel(bit, csis->dma + ZUMAPRO_CSIS_LOCH_INT_ISR);
+
+	wdma_write(csis, ZUMAPRO_LOCH_RESOL,
+		   FIELD_PREP(GENMASK(31, 16), rows) |
+		   FIELD_PREP(GENMASK(15, 0), csis->pix.width));
+	wdma_write(csis, ZUMAPRO_LOCH_BATCH_CTL, 0);
+	wdma_write(csis, ZUMAPRO_LOCH_CTL,
+		   ((csis->link_id & 0xff) << 24) |
+		   (((wdma_fmt ?: csis->fmt->loch_fmt) & 0xff) << 8));
+
+	wdma_write(csis, ZUMAPRO_LOCH_BAYER_EN, BIT(0));
+	wdma_write(csis, ZUMAPRO_LOCH_BAYER_CROP_EN, 0);
+	wdma_write(csis, ZUMAPRO_LOCH_BAYER_FMT, csis->fmt->bayer_fmt);
+	wdma_write(csis, ZUMAPRO_LOCH_BAYER_STRIDE, csis->pix.bytesperline);
+
+	/* Program the companion SQ WDMA context so AXI writes do not target address 0. */
+	if (!csis->sq_cpu)
+		csis->sq_cpu = dma_alloc_coherent(csis->dev, SZ_64K,
+						  &csis->sq_dma, GFP_KERNEL);
+	if (csis->sq_cpu) {
+		wdma_write(csis, ZUMAPRO_LOCH_SQ_CFG_ID, 1);
+		wdma_write(csis, ZUMAPRO_LOCH_SQ_STRIDE, 0);
+		wdma_write(csis, ZUMAPRO_LOCH_SQ_ADDR_LSB,
+			   lower_32_bits(csis->sq_dma));
+		wdma_write(csis, ZUMAPRO_LOCH_SQ_ADDR_MSB,
+			   upper_32_bits(csis->sq_dma) & 0xf);
 	}
 
-	if (done) {
-		done->vb.vb2_buf.timestamp = ktime_get_ns();
-		done->vb.sequence = csis->sequence++;
-		done->vb.field = V4L2_FIELD_NONE;
-		vb2_buffer_done(&done->vb.vb2_buf,
-				(src & CSIS_WDMA_INT_ERRORS) && !keep_failed ?
-				VB2_BUF_STATE_ERROR : VB2_BUF_STATE_DONE);
+	wdma_write(csis, ZUMAPRO_LOCH_BATCH_MSK_SOF, BIT(0));
+	wdma_write(csis, ZUMAPRO_LOCH_BATCH_MSK_EOF, BIT(0));
+	wdma_write(csis, ZUMAPRO_LOCH_BATCH_MSK_DMA_DONE, BIT(0));
+	wdma_write(csis, ZUMAPRO_LOCH_BATCH_MSK_FRAME_DONE, BIT(0));
+
+	/* LoCH IMR bits unmask on 1 and mask on 0. */
+	wdma_write(csis, ZUMAPRO_LOCH_PROC_IER, proc_bits);
+	wdma_write(csis, ZUMAPRO_LOCH_PROC_IMR, proc_bits);
+	wdma_write(csis, ZUMAPRO_LOCH_ERR_IER, ZUMAPRO_LOCH_ERR_ALL);
+	wdma_write(csis, ZUMAPRO_LOCH_ERR_IMR, ZUMAPRO_LOCH_ERR_ALL);
+
+	val = readl(csis->dma + ZUMAPRO_CSIS_LOCH_INT_IER) | bit;
+	writel(val, csis->dma + ZUMAPRO_CSIS_LOCH_INT_IER);
+	val = readl(csis->dma + ZUMAPRO_CSIS_LOCH_INT_IMR) | bit;
+	writel(val, csis->dma + ZUMAPRO_CSIS_LOCH_INT_IMR);
+
+	spin_lock_irqsave(&csis->slock, flags);
+	csis->loch_started = true;
+	if (csis->next)
+		zumapro_loch_set_addr(csis, csis->next->addr);
+	spin_unlock_irqrestore(&csis->slock, flags);
+
+	writel(bit, csis->dma + ZUMAPRO_CSIS_LOCH_EN_SET);
+}
+
+static void zumapro_loch_stop(struct gs201_csis *csis)
+{
+	u32 bit = BIT(csis->ctx_id);
+	unsigned long flags;
+	u32 val;
+
+	spin_lock_irqsave(&csis->slock, flags);
+	csis->loch_started = false;
+	spin_unlock_irqrestore(&csis->slock, flags);
+
+	wdma_write(csis, ZUMAPRO_LOCH_PROC_IMR, 0);
+	wdma_write(csis, ZUMAPRO_LOCH_PROC_IER, 0);
+	wdma_write(csis, ZUMAPRO_LOCH_ERR_IMR, 0);
+	wdma_write(csis, ZUMAPRO_LOCH_ERR_IER, 0);
+
+	val = readl(csis->dma + ZUMAPRO_CSIS_LOCH_INT_IMR) & ~bit;
+	writel(val, csis->dma + ZUMAPRO_CSIS_LOCH_INT_IMR);
+	val = readl(csis->dma + ZUMAPRO_CSIS_LOCH_INT_IER) & ~bit;
+	writel(val, csis->dma + ZUMAPRO_CSIS_LOCH_INT_IER);
+
+	wdma_write(csis, ZUMAPRO_LOCH_WDMA_CFG_EN, 0);
+	wdma_write(csis, ZUMAPRO_LOCH_WDMA_CTX_EN, 0);
+	wdma_write(csis, ZUMAPRO_LOCH_BAYER_EN, 0);
+	zumapro_loch_abort(csis);
+	writel(bit, csis->dma + ZUMAPRO_CSIS_LOCH_EN_CLR);
+
+	if (csis->sq_cpu) {
+		dma_free_coherent(csis->dev, SZ_64K, csis->sq_cpu, csis->sq_dma);
+		csis->sq_cpu = NULL;
 	}
+
+	wdma_write(csis, ZUMAPRO_LOCH_PROC_ISR, ~0u);
+	wdma_write(csis, ZUMAPRO_LOCH_ERR_ISR, ~0u);
+	writel(bit, csis->dma + ZUMAPRO_CSIS_LOCH_INT_ISR);
+}
+
+static irqreturn_t zumapro_loch_irq(int irq, void *data)
+{
+	struct gs201_csis *csis = data;
+	struct gs201_csis_buffer *done = NULL, *failed = NULL;
+	u32 bit = BIT(csis->ctx_id);
+	u32 cmn, proc, err;
+
+	if (READ_ONCE(gs201_csis_owner) != csis)
+		return IRQ_NONE;
+
+	cmn = readl(csis->dma + ZUMAPRO_CSIS_LOCH_INT_ISR);
+	proc = wdma_read(csis, ZUMAPRO_LOCH_PROC_ISR);
+	err = wdma_read(csis, ZUMAPRO_LOCH_ERR_ISR);
+	if (!proc && !err && !(cmn & bit))
+		return IRQ_NONE;
+
+	if (proc)
+		wdma_write(csis, ZUMAPRO_LOCH_PROC_ISR, proc);
+	if (err)
+		wdma_write(csis, ZUMAPRO_LOCH_ERR_ISR, err);
+	if (cmn & bit)
+		writel(bit, csis->dma + ZUMAPRO_CSIS_LOCH_INT_ISR);
+
+	spin_lock(&csis->slock);
+
+	if (proc & ZUMAPRO_LOCH_PROC_SOF)
+		csis->stats.wdma_fs[0]++;
+	if (proc & ZUMAPRO_LOCH_PROC_DMA_DONE)
+		csis->stats.wdma_fe[0]++;
+
+	if (err & ZUMAPRO_LOCH_ERR_ALL) {
+		unsigned long be = err & ZUMAPRO_LOCH_ERR_ALL;
+		unsigned int b;
+
+		csis->stats.wdma_errors++;
+		csis->stats.last_wdma_err = err;
+		for_each_set_bit(b, &be, 32)
+			csis->stats.wdma_bits[b]++;
+		if (!csis->wdma_err_logged) {
+			csis->wdma_err_logged = true;
+			dev_warn(csis->dev, "LoCH %u err 0x%08x: CTL 0x%08x RESOL 0x%08x STRIDE 0x%08x FMT 0x%08x ADDR %02x_%08x EN_STATUS 0x%08x\n",
+				 csis->ctx_id, err,
+				 wdma_read(csis, ZUMAPRO_LOCH_CTL),
+				 wdma_read(csis, ZUMAPRO_LOCH_RESOL),
+				 wdma_read(csis, ZUMAPRO_LOCH_BAYER_STRIDE),
+				 wdma_read(csis, ZUMAPRO_LOCH_BAYER_FMT),
+				 wdma_read(csis, ZUMAPRO_LOCH_BAYER_ADDR_MSB),
+				 wdma_read(csis, ZUMAPRO_LOCH_BAYER_ADDR_LSB),
+				 wdma_read(csis, ZUMAPRO_LOCH_EN_STATUS));
+		}
+	}
+
+	if ((proc & ZUMAPRO_LOCH_PROC_DMA_DONE) && csis->active) {
+		done = csis->active;
+		csis->active = NULL;
+		csis->stats.wdma_done++;
+	}
+
+	if (proc & ZUMAPRO_LOCH_PROC_SOF) {
+		if (csis->active && csis->next) {
+			failed = csis->active;
+			csis->active = NULL;
+			csis->stats.missed_fe++;
+		}
+		if (csis->next) {
+			csis->active = csis->next;
+			csis->next = NULL;
+			gs201_csis_next_buffer(csis);
+		} else {
+			csis->stats.dropped++;
+		}
+	}
+
+	/* Avoid CFG_MISS (0x10) freeze when starved with CTX_EN=1 and no CFG_EN. */
+	if (!csis->active && !csis->next)
+		wdma_write(csis, ZUMAPRO_LOCH_WDMA_CTX_EN, 0);
+
+	spin_unlock(&csis->slock);
+
+	gs201_csis_complete_buf(csis, failed, true);
+	gs201_csis_complete_buf(csis, done, !!(err & ZUMAPRO_LOCH_ERR_ALL));
 
 	return IRQ_HANDLED;
 }
@@ -1087,7 +1386,7 @@ static int gs201_csis_enable_streams(struct v4l2_subdev *sd,
 	if (lanes < 0)
 		return lanes;
 
-	{
+	if (csis->sysreg) {
 		unsigned int sel = 0, rst = 0;
 
 		regmap_read(csis->sysreg, CSIS_SYSREG_LINK_SEL, &sel);
@@ -1114,7 +1413,7 @@ static int gs201_csis_enable_streams(struct v4l2_subdev *sd,
 
 	gs201_csis_link_start(csis, mf, f, lanes);
 	if (csis->dma_on && wdma_after_link)
-		gs201_csis_wdma_start(csis);
+		csis->soc->wdma_start(csis);
 
 	ret = v4l2_subdev_enable_streams(csis->source.sd,
 					 csis->source.pad->index, BIT(0));
@@ -1122,7 +1421,7 @@ static int gs201_csis_enable_streams(struct v4l2_subdev *sd,
 		goto err_link;
 
 	/* Bring-up: what each part looks like right after the start. */
-	{
+	if (csis->sysreg) {
 		unsigned int sel = 0, rst = 0;
 
 		regmap_read(csis->sysreg, CSIS_SYSREG_LINK_SEL, &sel);
@@ -1130,15 +1429,20 @@ static int gs201_csis_enable_streams(struct v4l2_subdev *sd,
 		dev_info(csis->dev, "sysreg 0x488 = 0x%08x, 0x500 = 0x%08x after start\n",
 			 sel, rst);
 	}
-	dev_info(csis->dev, "link %u on: %ux%u DT 0x%02x, %d %s; CMN_CTRL 0x%08x PHY_CMN 0x%08x INT_MSK0/1 0x%08x/0x%08x SRC0/1 0x%08x/0x%08x FRM_CNT 0x%08x; CAM %lu Hz, INT %lu Hz\n",
+	dev_info(csis->dev, "link %u on: %ux%u DT 0x%02x, %d %s; CMN_CTRL 0x%08x ISPCFG %08x/%08x ISPRES %08x PHY_CMN 0x%08x INT_MSK0/1 0x%08x/0x%08x SRC0/1 0x%08x/0x%08x FRM_CNT 0x%08x; CAM %lu Hz, INT %lu Hz, ISPFE %lu Hz\n",
 		 csis->link_id, mf->width, mf->height, f->data_type, lanes,
 		 csis->cphy ? "C-PHY trios" : "lanes",
-		 link_read(csis, CSIS_CMN_CTRL), link_read(csis, CSIS_PHY_CMN_CTRL),
+		 link_read(csis, CSIS_CMN_CTRL),
+		 link_read(csis, CSIS_ISP_CONFIG_CH(0)),
+		 link_read(csis, CSIS_ISP_CONFIG_CH(1)),
+		 link_read(csis, CSIS_ISP_RESOL_CH(0)),
+		 link_read(csis, CSIS_PHY_CMN_CTRL),
 		 link_read(csis, CSIS_INT_MSK0), link_read(csis, CSIS_INT_MSK1),
 		 link_read(csis, CSIS_INT_SRC0), link_read(csis, CSIS_INT_SRC1),
 		 link_read(csis, CSIS_FRM_CNT_CH(0)),
 		 csis->cam_clk ? clk_get_rate(csis->cam_clk) : 0,
-		 csis->int_clk ? clk_get_rate(csis->int_clk) : 0);
+		 csis->int_clk ? clk_get_rate(csis->int_clk) : 0,
+		 csis->ispfe_clk ? clk_get_rate(csis->ispfe_clk) : 0);
 
 	return 0;
 
@@ -1165,7 +1469,7 @@ static int gs201_csis_disable_streams(struct v4l2_subdev *sd,
 
 	v4l2_subdev_disable_streams(csis->source.sd, csis->source.pad->index,
 				    BIT(0));
-	if (link_sel_bits)
+	if (csis->sysreg && link_sel_bits)
 		regmap_write(csis->sysreg, CSIS_SYSREG_LINK_SEL, csis->link_sel_saved);
 	gs201_csis_link_stop(csis);
 	phy_power_off(csis->phy);
@@ -1530,8 +1834,8 @@ static int gs201_csis_buf_prepare(struct vb2_buffer *vb)
 	vb2_set_plane_payload(vb, 0, csis->pix.sizeimage);
 	buf->addr = vb2_dma_contig_plane_dma_addr(vb, 0);
 
-	/* The WDMA takes 32-bit addresses [I]: refuse anything above. */
-	if (upper_32_bits(buf->addr + csis->pix.sizeimage - 1))
+	/* Refuse addresses outside the DMA engine's addressable window. */
+	if ((u64)(buf->addr + csis->pix.sizeimage - 1) >= BIT_ULL(csis->soc->dma_bits))
 		return -EINVAL;
 
 	return 0;
@@ -1596,13 +1900,14 @@ static int gs201_csis_start_streaming(struct vb2_queue *vq, unsigned int count)
 	spin_unlock_irqrestore(&csis->slock, flags);
 
 	if (csis->dma_on) {
-		ret = gs201_csis_route(csis);
+		ret = csis->soc->route(csis);
 		if (ret)
 			goto err_pipeline;
 
 		gs201_csis_dvfs_vote(csis, csis->int_clk, "INT", int_khz, &csis->int_rate_old);
+		gs201_csis_dvfs_vote(csis, csis->ispfe_clk, "ISPFE", ispfe_khz, &csis->ispfe_rate_old);
 		if (!wdma_after_link)
-			gs201_csis_wdma_start(csis);
+			csis->soc->wdma_start(csis);
 	}
 
 	ret = v4l2_subdev_enable_streams(&csis->sd, CSIS_PAD_SOURCE, BIT(0));
@@ -1613,9 +1918,10 @@ static int gs201_csis_start_streaming(struct vb2_queue *vq, unsigned int count)
 
 err_wdma:
 	if (csis->dma_on) {
-		gs201_csis_wdma_stop(csis);
+		csis->soc->wdma_stop(csis);
+		gs201_csis_dvfs_restore(csis->ispfe_clk, &csis->ispfe_rate_old);
 		gs201_csis_dvfs_restore(csis->int_clk, &csis->int_rate_old);
-		gs201_csis_unroute(csis);
+		csis->soc->unroute(csis);
 	}
 err_pipeline:
 	video_device_pipeline_stop(&csis->vdev);
@@ -1657,9 +1963,10 @@ static void gs201_csis_stop_streaming(struct vb2_queue *vq)
 	spin_unlock_irqrestore(&csis->slock, flags);
 	v4l2_subdev_disable_streams(&csis->sd, CSIS_PAD_SOURCE, BIT(0));
 	if (csis->dma_on) {
-		gs201_csis_wdma_stop(csis);
+		csis->soc->wdma_stop(csis);
+		gs201_csis_dvfs_restore(csis->ispfe_clk, &csis->ispfe_rate_old);
 		gs201_csis_dvfs_restore(csis->int_clk, &csis->int_rate_old);
-		gs201_csis_unroute(csis);
+		csis->soc->unroute(csis);
 	}
 	video_device_pipeline_stop(&csis->vdev);
 	gs201_csis_return_all(csis, VB2_BUF_STATE_ERROR);
@@ -1671,7 +1978,7 @@ static void gs201_csis_stop_streaming(struct vb2_queue *vq)
 		 csis->stats.wdma_done, csis->stats.wdma_errors,
 		 csis->stats.last_wdma_err, csis->stats.dropped,
 		 csis->stats.missed_fe);
-	if (csis->dma_on)
+	if (csis->dma_on && !csis->soc->has_loch)
 		dev_info(csis->dev, "WDMA debug at stop: frames 0x%08x, lines/data 0x%08x\n",
 			 readl(csis->dma + CSIS_DMA_CMN_DBG_VCNT(csis->ctx_id)),
 			 readl(csis->dma + CSIS_DMA_CMN_DBG_HDCNT(csis->ctx_id)));
@@ -1745,6 +2052,15 @@ static int gs201_csis_regs_show(struct seq_file *s, void *unused)
 		CSIS_WDMA_CTRL, CSIS_WDMA_FMT, CSIS_WDMA_ADDR(1),
 		CSIS_WDMA_RESOL, CSIS_WDMA_STRIDE, CSIS_WDMA_FCNT_SEQ,
 	};
+	static const u32 loch_regs[] = {
+		ZUMAPRO_LOCH_WDMA_CTX_EN, ZUMAPRO_LOCH_WDMA_CFG_EN,
+		ZUMAPRO_LOCH_PROC_ISR, ZUMAPRO_LOCH_PROC_IMR,
+		ZUMAPRO_LOCH_ERR_ISR, ZUMAPRO_LOCH_ERR_IMR,
+		ZUMAPRO_LOCH_RESOL, ZUMAPRO_LOCH_CTL, ZUMAPRO_LOCH_EN_STATUS,
+		ZUMAPRO_LOCH_BAYER_EN, ZUMAPRO_LOCH_BAYER_FMT,
+		ZUMAPRO_LOCH_BAYER_STRIDE,
+		ZUMAPRO_LOCH_BAYER_ADDR_LSB, ZUMAPRO_LOCH_BAYER_ADDR_MSB,
+	};
 	struct gs201_csis *csis = s->private;
 	unsigned int i;
 
@@ -1758,13 +2074,19 @@ static int gs201_csis_regs_show(struct seq_file *s, void *unused)
 	for (i = 0; i < ARRAY_SIZE(link_regs); i++)
 		seq_printf(s, "link 0x%03x = 0x%08x\n", link_regs[i],
 			   link_read(csis, link_regs[i]));
-	for (i = 0; i < ARRAY_SIZE(wdma_regs); i++)
-		seq_printf(s, "wdma 0x%03x = 0x%08x\n", wdma_regs[i],
-			   wdma_read(csis, wdma_regs[i]));
-	for (i = 0; i < ARRAY_SIZE(ch_regs); i++) {
-		u32 r = CSIS_WDMA_CH(csis->wdma_ch, ch_regs[i]);
+	if (csis->soc->has_loch) {
+		for (i = 0; i < ARRAY_SIZE(loch_regs); i++)
+			seq_printf(s, "loch 0x%03x = 0x%08x\n", loch_regs[i],
+				   wdma_read(csis, loch_regs[i]));
+	} else {
+		for (i = 0; i < ARRAY_SIZE(wdma_regs); i++)
+			seq_printf(s, "wdma 0x%03x = 0x%08x\n", wdma_regs[i],
+				   wdma_read(csis, wdma_regs[i]));
+		for (i = 0; i < ARRAY_SIZE(ch_regs); i++) {
+			u32 r = CSIS_WDMA_CH(csis->wdma_ch, ch_regs[i]);
 
-		seq_printf(s, "wdma 0x%03x = 0x%08x\n", r, wdma_read(csis, r));
+			seq_printf(s, "wdma 0x%03x = 0x%08x\n", r, wdma_read(csis, r));
+		}
 	}
 	mutex_unlock(&csis->vlock);
 
@@ -1806,10 +2128,12 @@ static int gs201_csis_scan_show(struct seq_file *s, void *unused)
 			seq_printf(s, "link%u+0x%03x = 0x%08x\n", csis->link_id,
 				   off, link_read(csis, off));
 
-	for (i = 0; i < ARRAY_SIZE(sysreg_regs); i++) {
-		if (regmap_read(csis->sysreg, sysreg_regs[i], &val))
-			continue;
-		seq_printf(s, "sysreg+0x%03x = 0x%08x\n", sysreg_regs[i], val);
+	if (csis->sysreg) {
+		for (i = 0; i < ARRAY_SIZE(sysreg_regs); i++) {
+			if (regmap_read(csis->sysreg, sysreg_regs[i], &val))
+				continue;
+			seq_printf(s, "sysreg+0x%03x = 0x%08x\n", sysreg_regs[i], val);
+		}
 	}
 	mutex_unlock(&csis->vlock);
 
@@ -2088,32 +2412,41 @@ static int gs201_csis_probe(struct platform_device *pdev)
 			return -ENOMEM;
 	}
 
+	csis->soc = device_get_match_data(dev);
+	if (!csis->soc)
+		return -ENODEV;
+
 	csis->cam_clk = devm_clk_get_optional(dev, "cam");
 	if (IS_ERR(csis->cam_clk))
 		return dev_err_probe(dev, PTR_ERR(csis->cam_clk), "CAM clock\n");
 	csis->int_clk = devm_clk_get_optional(dev, "int");
 	if (IS_ERR(csis->int_clk))
 		return dev_err_probe(dev, PTR_ERR(csis->int_clk), "INT clock\n");
+	csis->ispfe_clk = devm_clk_get_optional(dev, "ispfe");
+	if (IS_ERR(csis->ispfe_clk))
+		return dev_err_probe(dev, PTR_ERR(csis->ispfe_clk), "ISPFE clock\n");
 
 	ret = device_property_read_u32(dev, "google,csis-link", &csis->link_id);
-	if (ret || csis->link_id > 7)
+	if (ret || csis->link_id > csis->soc->max_link)
 		return dev_err_probe(dev, -EINVAL, "bad google,csis-link\n");
 	ret = device_property_read_u32(dev, "google,wdma-context", &csis->ctx_id);
-	if (ret || csis->ctx_id > 3)
+	if (ret || csis->ctx_id > csis->soc->max_ctx)
 		return dev_err_probe(dev, -EINVAL, "bad google,wdma-context\n");
 
 	csis->ebuf = csis->ctx_id;
 	device_property_read_u32(dev, "google,ebuf", &csis->ebuf);
-	if (csis->ebuf > 3)
+	if (!csis->soc->has_loch && csis->ebuf > 3)
 		return dev_err_probe(dev, -EINVAL, "bad google,ebuf\n");
 	csis->wdma_ch = wdma_channel;
 	csis->lrte_epd = device_property_read_bool(dev,
 						   "google,lrte-packet-delimiters");
 
-	csis->sysreg = syscon_regmap_lookup_by_phandle(dev->of_node,
-						       "google,csis-sysreg");
-	if (IS_ERR(csis->sysreg))
-		return dev_err_probe(dev, PTR_ERR(csis->sysreg), "no CSIS sysreg\n");
+	if (!csis->soc->has_loch || device_property_present(dev, "google,csis-sysreg")) {
+		csis->sysreg = syscon_regmap_lookup_by_phandle(dev->of_node,
+							       "google,csis-sysreg");
+		if (IS_ERR(csis->sysreg))
+			return dev_err_probe(dev, PTR_ERR(csis->sysreg), "no CSIS sysreg\n");
+	}
 
 	csis->phy = devm_phy_get(dev, NULL);
 	if (IS_ERR(csis->phy))
@@ -2123,7 +2456,7 @@ static int gs201_csis_probe(struct platform_device *pdev)
 	if (ret && ret != -ENODEV)
 		return dev_err_probe(dev, ret, "memory region\n");
 
-	ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(CSIS_WDMA_ADDR_BITS));
+	ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(csis->soc->dma_bits));
 	if (ret)
 		goto err_mem;
 
@@ -2142,7 +2475,7 @@ static int gs201_csis_probe(struct platform_device *pdev)
 		ret = irq;
 		goto err_mem;
 	}
-	ret = devm_request_irq(dev, irq, gs201_csis_wdma_irq, IRQF_SHARED,
+	ret = devm_request_irq(dev, irq, csis->soc->wdma_irq, IRQF_SHARED,
 			       dev_name(dev), csis);
 	if (ret)
 		goto err_mem;
@@ -2194,8 +2527,35 @@ static void gs201_csis_remove(struct platform_device *pdev)
 	of_reserved_mem_device_release(&pdev->dev);
 }
 
+static const struct gs201_csis_soc gs201_csis_soc = {
+	.has_loch = false,
+	.max_link = 7,
+	.max_ctx = 3,
+	.dma_bits = CSIS_WDMA_ADDR_BITS,
+	.route = gs201_csis_route,
+	.unroute = gs201_csis_unroute,
+	.wdma_start = gs201_csis_wdma_start,
+	.wdma_stop = gs201_csis_wdma_stop,
+	.set_addr = gs201_csis_wdma_set_addr,
+	.wdma_irq = gs201_csis_wdma_irq,
+};
+
+static const struct gs201_csis_soc zumapro_csis_soc = {
+	.has_loch = true,
+	.max_link = 11,
+	.max_ctx = 5,
+	.dma_bits = ZUMAPRO_LOCH_ADDR_BITS,
+	.route = zumapro_loch_route,
+	.unroute = zumapro_loch_unroute,
+	.wdma_start = zumapro_loch_start,
+	.wdma_stop = zumapro_loch_stop,
+	.set_addr = zumapro_loch_set_addr,
+	.wdma_irq = zumapro_loch_irq,
+};
+
 static const struct of_device_id gs201_csis_of_match[] = {
-	{ .compatible = "google,gs201-csis" },
+	{ .compatible = "google,gs201-csis", .data = &gs201_csis_soc },
+	{ .compatible = "google,zumapro-csis", .data = &zumapro_csis_soc },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, gs201_csis_of_match);

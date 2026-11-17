@@ -78,7 +78,7 @@
 
 #include <dt-bindings/phy/phy.h>
 
-#define DCPHY_NUM_LINKS		8
+#define DCPHY_NUM_LINKS		12
 
 #define DCPHY_BIAS_BASE		0x1000
 #define DCPHY_M_BIAS_CON0	0x00
@@ -171,11 +171,17 @@ struct gs201_dcphy;
 struct gs201_dcphy_link {
 	struct gs201_dcphy *dcphy;
 	struct phy *phy;
+	const char *fw_name;
+	bool loaded;
+	struct gs201_dcphy_settings settings[DCPHY_NUM_MODES];
 	unsigned int index;
 	u32 offset;		/* of the link's first lane in the PHY region */
 	unsigned int max_lanes;
+	u8 reset_bit;
+	bool valid;
 	bool data_first;	/* odd two-lane links: data, data, clock */
 	bool can_pair;		/* even two-lane link: takes the next one's lanes */
+	bool sec_reset;		/* zumapro: also toggle reset_offset + 4 */
 	bool cphy;		/* selected by the consumer with phy_set_mode_ext() */
 	u32 settle;		/* TIME_CON0 settle count as last powered on */
 	unsigned int lanes;	/* data lanes, or trios in C-PHY mode */
@@ -185,8 +191,24 @@ struct gs201_dcphy_link {
 	bool powered;
 };
 
+struct gs201_dcphy_link_info {
+	u32 offset;
+	u8 max_lanes;
+	u8 reset_bit;
+	bool valid;
+	bool data_first;
+	bool can_pair;
+	bool sec_reset;
+};
+
+struct gs201_dcphy_soc {
+	unsigned int num_links;
+	const struct gs201_dcphy_link_info *links;
+};
+
 struct gs201_dcphy {
 	struct device *dev;
+	const struct gs201_dcphy_soc *soc;
 	void __iomem *base;
 	struct regmap *pmu;
 	u32 iso_offset;
@@ -202,16 +224,41 @@ struct gs201_dcphy {
 };
 
 /* Offset of each link's lane block and its layout (Google's GPL DT) */
-static const struct {
-	u32 offset;
-	unsigned int max_lanes;
-	bool data_first;
-	bool can_pair;
-} gs201_dcphy_layout[DCPHY_NUM_LINKS] = {
-	{ 0x1300, 4, false, false }, { 0x1b00, 4, false, false },
-	{ 0x2300, 2, false, true }, { 0x2600, 2, true, false },
-	{ 0x2b00, 2, false, true }, { 0x2e00, 2, true, false },
-	{ 0x3300, 2, false, true }, { 0x3600, 2, true, false },
+static const struct gs201_dcphy_link_info gs201_dcphy_layout[] = {
+	{ 0x1300, 4, 0, true,  false, false },
+	{ 0x1b00, 4, 1, true,  false, false },
+	{ 0x2300, 2, 2, true,  false, true  },
+	{ 0x2600, 2, 3, true,  true,  false },
+	{ 0x2b00, 2, 4, true,  false, true  },
+	{ 0x2e00, 2, 5, true,  true,  false },
+	{ 0x3300, 2, 6, true,  false, true  },
+	{ 0x3600, 2, 7, true,  true,  false },
+};
+
+static const struct gs201_dcphy_soc gs201_dcphy_soc = {
+	.num_links = ARRAY_SIZE(gs201_dcphy_layout),
+	.links = gs201_dcphy_layout,
+};
+
+/*
+ * zumapro CSIS links map non-linearly onto DC-PHY reset bits in isp-fe sysreg
+ * (links 0, 1, 2, 4, 5, 6, 7, 10 -> reset bits 0..6, 8; e.g. link 6 front
+ * camera sits on slave 5).
+ */
+static const struct gs201_dcphy_link_info zumapro_dcphy_layout[] = {
+	[0]  = { 0x1200, 4, 0, true,  false, false, true  },
+	[1]  = { 0x1700, 4, 1, true,  false, false, true  },
+	[2]  = { 0x2200, 4, 2, true,  false, false, true  },
+	[4]  = { 0x2700, 4, 3, true,  false, false, false },
+	[5]  = { 0x2a00, 2, 4, true,  true,  false, false },
+	[6]  = { 0x3100, 4, 5, true,  false, false, false },
+	[7]  = { 0x3400, 2, 6, true,  true,  false, false },
+	[10] = { 0x3a00, 2, 8, true,  true,  false, false },
+};
+
+static const struct gs201_dcphy_soc zumapro_dcphy_soc = {
+	.num_links = ARRAY_SIZE(zumapro_dcphy_layout),
+	.links = zumapro_dcphy_layout,
 };
 
 #define DCPHY_PAIR_LANES	4
@@ -225,19 +272,28 @@ static unsigned int gs201_dcphy_nr_lanes(struct gs201_dcphy_link *link)
 /* Reset bits of the slaves the link uses */
 static u32 gs201_dcphy_reset_mask(struct gs201_dcphy_link *link)
 {
-	return link->paired ? BIT(link->index) | BIT(link->index + 1) :
-			      BIT(link->index);
+	if (!link->paired)
+		return BIT(link->reset_bit);
+
+	return BIT(link->reset_bit) |
+	       BIT(link->dcphy->links[link->index + 1].reset_bit);
 }
 
 static int gs201_dcphy_reset(struct gs201_dcphy_link *link, bool release)
 {
 	struct gs201_dcphy *dcphy = link->dcphy;
 	u32 mask = gs201_dcphy_reset_mask(link);
+	int ret;
 
 	if (!dcphy->sysreg)
 		return 0;
 
-	return regmap_update_bits(dcphy->sysreg, dcphy->reset_offset, mask,
+	ret = regmap_update_bits(dcphy->sysreg, dcphy->reset_offset, mask,
+				 release ? mask : 0);
+	if (ret || !link->sec_reset)
+		return ret;
+
+	return regmap_update_bits(dcphy->sysreg, dcphy->reset_offset + 4, mask,
 				  release ? mask : 0);
 }
 
@@ -284,6 +340,7 @@ static void gs201_dcphy_lanes_off(struct gs201_dcphy_link *link)
 
 /* Check one section of the data file and keep it; dcphy->lock held. */
 static int gs201_dcphy_parse_section(struct gs201_dcphy *dcphy,
+				     struct gs201_dcphy_settings *settings,
 				     const u8 **pos, const u8 *end)
 {
 	const struct gs201_dcphy_fw_section *h = (const void *)*pos;
@@ -306,7 +363,7 @@ static int gs201_dcphy_parse_section(struct gs201_dcphy *dcphy,
 	if (end - *pos < size)
 		return -EINVAL;
 
-	set = &dcphy->settings[h->type];
+	set = &settings[h->type];
 	if (set->ops)
 		return -EINVAL;	/* a mode twice */
 	set->min_rate = le32_to_cpu(h->min_rate);
@@ -371,8 +428,11 @@ static int gs201_dcphy_parse_section(struct gs201_dcphy *dcphy,
 	return 0;
 }
 
-/* Load and check the data file once; dcphy->lock held. */
-static int gs201_dcphy_load(struct gs201_dcphy *dcphy)
+/* Load and check one data file once; dcphy->lock held. */
+static int gs201_dcphy_load_file(struct gs201_dcphy *dcphy,
+				 const char *fw_name,
+				 struct gs201_dcphy_settings *settings,
+				 bool *loaded)
 {
 	const struct gs201_dcphy_fw_header *h;
 	const struct firmware *fw;
@@ -380,19 +440,19 @@ static int gs201_dcphy_load(struct gs201_dcphy *dcphy)
 	unsigned int i, n;
 	int ret;
 
-	if (dcphy->loaded)
+	if (*loaded)
 		return 0;
 
-	if (!dcphy->fw_name) {
+	if (!fw_name) {
 		dev_err(dcphy->dev, "no firmware-name: the PHY settings file is needed\n");
 		return -EINVAL;
 	}
 
-	ret = request_firmware(&fw, dcphy->fw_name, dcphy->dev);
+	ret = request_firmware(&fw, fw_name, dcphy->dev);
 	if (ret) {
 		dev_err(dcphy->dev,
 			"PHY settings %s not loaded (%d): generate them from your phone's software\n",
-			dcphy->fw_name, ret);
+			fw_name, ret);
 		return ret;
 	}
 
@@ -409,7 +469,7 @@ static int gs201_dcphy_load(struct gs201_dcphy *dcphy)
 	pos = (const u8 *)(h + 1);
 	end = fw->data + fw->size;
 	for (i = 0; i < n; i++) {
-		ret = gs201_dcphy_parse_section(dcphy, &pos, end);
+		ret = gs201_dcphy_parse_section(dcphy, settings, &pos, end);
 		if (ret)
 			goto bad;
 	}
@@ -418,24 +478,46 @@ static int gs201_dcphy_load(struct gs201_dcphy *dcphy)
 		goto bad;
 	}
 
-	dcphy->loaded = true;
+	*loaded = true;
 	dev_info(dcphy->dev, "PHY settings from %s: D-PHY %u writes, %u rate ranges; C-PHY %u writes, %u rate ranges\n",
-		 dcphy->fw_name,
-		 dcphy->settings[DCPHY_MODE_DPHY].num_ops,
-		 dcphy->settings[DCPHY_MODE_DPHY].num_rates,
-		 dcphy->settings[DCPHY_MODE_CPHY].num_ops,
-		 dcphy->settings[DCPHY_MODE_CPHY].num_rates);
+		 fw_name,
+		 settings[DCPHY_MODE_DPHY].num_ops,
+		 settings[DCPHY_MODE_DPHY].num_rates,
+		 settings[DCPHY_MODE_CPHY].num_ops,
+		 settings[DCPHY_MODE_CPHY].num_rates);
 	ret = 0;
 	goto out;
 
 bad:
 	for (i = 0; i < DCPHY_NUM_MODES; i++)
-		dcphy->settings[i] = (struct gs201_dcphy_settings){ };
+		settings[i] = (struct gs201_dcphy_settings){ };
 	dev_err(dcphy->dev, "PHY settings %s: bad data file (%d)\n",
-		dcphy->fw_name, ret);
+		fw_name, ret);
 out:
 	release_firmware(fw);
 	return ret;
+}
+
+static int gs201_dcphy_load(struct gs201_dcphy_link *link)
+{
+	struct gs201_dcphy *dcphy = link->dcphy;
+
+	if (link->fw_name)
+		return gs201_dcphy_load_file(dcphy, link->fw_name,
+					     link->settings, &link->loaded);
+
+	return gs201_dcphy_load_file(dcphy, dcphy->fw_name, dcphy->settings,
+				     &dcphy->loaded);
+}
+
+static const struct gs201_dcphy_settings *
+gs201_dcphy_link_settings(struct gs201_dcphy_link *link)
+{
+	struct gs201_dcphy *dcphy = link->dcphy;
+	const struct gs201_dcphy_settings *base =
+		link->fw_name ? link->settings : dcphy->settings;
+
+	return &base[link->cphy ? DCPHY_MODE_CPHY : DCPHY_MODE_DPHY];
 }
 
 /* The link's settings and rate table row, or NULL with an error logged */
@@ -444,11 +526,12 @@ static const u32 *gs201_dcphy_rate_row(struct gs201_dcphy_link *link,
 {
 	unsigned int rate = div_u64(link->rate, 1000000);
 	unsigned int row = 1 + set->num_cols, i;
+	const char *fw_name = link->fw_name ?: link->dcphy->fw_name;
 
 	if (!set->ops) {
 		dev_err(link->dcphy->dev, "link %u: no %s settings in %s\n",
 			link->index, link->cphy ? "C-PHY" : "D-PHY",
-			link->dcphy->fw_name);
+			fw_name);
 		return NULL;
 	}
 	if (rate < set->min_rate || rate > set->max_rate) {
@@ -498,8 +581,7 @@ static void gs201_dcphy_run_block(const struct gs201_dcphy_settings *set,
 static int gs201_dcphy_lanes_on(struct gs201_dcphy_link *link)
 {
 	struct gs201_dcphy *dcphy = link->dcphy;
-	const struct gs201_dcphy_settings *set =
-		&dcphy->settings[link->cphy ? DCPHY_MODE_CPHY : DCPHY_MODE_DPHY];
+	const struct gs201_dcphy_settings *set = gs201_dcphy_link_settings(link);
 	const u32 *cols = gs201_dcphy_rate_row(link, set);
 	unsigned int i;
 
@@ -587,7 +669,7 @@ static int gs201_dcphy_power_on(struct phy *phy)
 		goto out;
 	}
 
-	ret = gs201_dcphy_load(dcphy);
+	ret = gs201_dcphy_load(link);
 	if (ret)
 		goto out;
 
@@ -728,10 +810,10 @@ static int gs201_dcphy_regs_show(struct seq_file *s, void *unused)
 		seq_printf(s, " %08x", readl(dcphy->base + DCPHY_BIAS_BASE + off));
 	seq_putc(s, '\n');
 
-	for (i = 0; i < DCPHY_NUM_LINKS; i++) {
+	for (i = 0; i < dcphy->soc->num_links; i++) {
 		struct gs201_dcphy_link *link = &dcphy->links[i];
 
-		if (!link->powered)
+		if (!link->valid || !link->powered)
 			continue;
 		snprintf(name, sizeof(name), "link%u clk", i);
 		gs201_dcphy_dump_lane(s, name, gs201_dcphy_clk_lane(link));
@@ -751,11 +833,12 @@ static struct phy *gs201_dcphy_xlate(struct device *dev,
 				     const struct of_phandle_args *args)
 {
 	struct gs201_dcphy *dcphy = dev_get_drvdata(dev);
+	unsigned int idx = args->args[0];
 
-	if (args->args[0] >= DCPHY_NUM_LINKS)
+	if (idx >= dcphy->soc->num_links || !dcphy->links[idx].valid)
 		return ERR_PTR(-ENODEV);
 
-	return dcphy->links[args->args[0]].phy;
+	return dcphy->links[idx].phy;
 }
 
 static int gs201_dcphy_probe(struct platform_device *pdev)
@@ -769,6 +852,10 @@ static int gs201_dcphy_probe(struct platform_device *pdev)
 	dcphy = devm_kzalloc(dev, sizeof(*dcphy), GFP_KERNEL);
 	if (!dcphy)
 		return -ENOMEM;
+
+	dcphy->soc = of_device_get_match_data(dev);
+	if (!dcphy->soc)
+		return -ENODEV;
 
 	dcphy->dev = dev;
 	mutex_init(&dcphy->lock);
@@ -802,15 +889,29 @@ static int gs201_dcphy_probe(struct platform_device *pdev)
 	/* The settings file; without it, no link powers on (says so then). */
 	of_property_read_string(dev->of_node, "firmware-name", &dcphy->fw_name);
 
-	for (i = 0; i < DCPHY_NUM_LINKS; i++) {
+	for (i = 0; i < dcphy->soc->num_links; i++) {
+		const struct gs201_dcphy_link_info *info = &dcphy->soc->links[i];
 		struct gs201_dcphy_link *link = &dcphy->links[i];
+		const char *link_fw = NULL;
+
+		if (!info->valid)
+			continue;
 
 		link->dcphy = dcphy;
 		link->index = i;
-		link->offset = gs201_dcphy_layout[i].offset;
-		link->max_lanes = gs201_dcphy_layout[i].max_lanes;
-		link->data_first = gs201_dcphy_layout[i].data_first;
-		link->can_pair = gs201_dcphy_layout[i].can_pair;
+		link->offset = info->offset;
+		link->max_lanes = info->max_lanes;
+		link->reset_bit = info->reset_bit;
+		link->valid = true;
+		link->data_first = info->data_first;
+		link->can_pair = info->can_pair;
+		link->sec_reset = info->sec_reset;
+
+		if (!of_property_read_string_index(dev->of_node,
+						   "google,link-firmware-names",
+						   i, &link_fw) &&
+		    *link_fw)
+			link->fw_name = link_fw;
 
 		link->phy = devm_phy_create(dev, NULL, &gs201_dcphy_ops);
 		if (IS_ERR(link->phy))
@@ -837,7 +938,8 @@ static void gs201_dcphy_remove(struct platform_device *pdev)
 }
 
 static const struct of_device_id gs201_dcphy_of_match[] = {
-	{ .compatible = "google,gs201-mipi-dcphy-rx" },
+	{ .compatible = "google,gs201-mipi-dcphy-rx", .data = &gs201_dcphy_soc },
+	{ .compatible = "google,zumapro-mipi-dcphy-rx", .data = &zumapro_dcphy_soc },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, gs201_dcphy_of_match);

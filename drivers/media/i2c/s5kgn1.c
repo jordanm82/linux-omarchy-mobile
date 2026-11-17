@@ -169,6 +169,7 @@ struct s5kgn1_variant {
 	bool clock_enable;		/* reset as the GN1, then enable the clock */
 	u32 soft_reset_us;
 	unsigned int crop_x_div;	/* x addresses per output column of a full mode */
+	unsigned int crop_y_div;	/* y addresses per output row (0 means 1) */
 };
 
 /*
@@ -244,6 +245,25 @@ static const struct s5kgn1_variant s5kgm5_variant = {
 	.clock_enable = true,
 	.soft_reset_us = 10000,
 	.crop_x_div = 1,
+};
+
+/*
+ * GNK (Pixel 9 Pro main): init table embeds its own direct-page reset, so
+ * s5kgn1_reset() skips 0x6010. Array coordinates count 2x2 pixels.
+ */
+static const struct s5kgn1_variant s5kgnk_variant = {
+	.name = "S5KGNK",
+	.model = "s5kgnk",
+	.chip_id = 0x08ef,
+	.supplies = s5kgm5_supplies,
+	.num_supplies = ARRAY_SIZE(s5kgm5_supplies),
+	.optional = BIT(0) | BIT(1),
+	.delay_supply = -1,
+	.delays_us = { 0, 1000, 1000, 9000 },
+	.reset_before_clock = true,
+	.direct_page = true,
+	.crop_x_div = 2,
+	.crop_y_div = 2,
 };
 
 static const u32 s5kgn1_mbus_codes[] = {
@@ -402,6 +422,7 @@ static int s5kgn1_parse_regs(struct s5kgn1 *s, u32 offset, u32 count,
 static void s5kgn1_mode_crop(struct s5kgn1 *s, struct s5kgn1_mode *mode)
 {
 	unsigned int div = s->var->crop_x_div;
+	unsigned int ydiv = s->var->crop_y_div ?: 1;
 
 	u16 addr[4] = { };
 	bool seen[4] = { };
@@ -422,9 +443,9 @@ static void s5kgn1_mode_crop(struct s5kgn1 *s, struct s5kgn1_mode *mode)
 	if (seen[0] && seen[1] && seen[2] && seen[3] &&
 	    addr[2] > addr[0] && addr[3] > addr[1]) {
 		mode->crop.left = addr[0] / div;
-		mode->crop.top = addr[1];
+		mode->crop.top = addr[1] / ydiv;
 		mode->crop.width = (addr[2] - addr[0] + div) / div;
-		mode->crop.height = addr[3] - addr[1] + 1;
+		mode->crop.height = (addr[3] - addr[1] + ydiv) / ydiv;
 	} else {
 		mode->crop = (struct v4l2_rect){ 0, 0, mode->width, mode->height };
 	}
@@ -905,6 +926,9 @@ static int s5kgn1_reset(struct s5kgn1 *s)
 	const struct s5kgn1_variant *v = s->var;
 	int ret = 0;
 
+	if (!v->soft_reset_us)
+		return 0;
+
 	cci_write(s->regmap, v->clock_enable ? S5KGN1_REG_PAGE :
 		  S5KGN1_REG_PAGE_DIRECT, S5KGN1_PAGE_REGS, &ret);
 	cci_write(s->regmap, S5KGN1_REG_SW_RESET, 0x0001, &ret);
@@ -1346,6 +1370,7 @@ static const struct of_device_id s5kgn1_of_match[] = {
 	{ .compatible = "samsung,s5k3j1", .data = &s5k3j1_variant },
 	{ .compatible = "samsung,s5kgm5", .data = &s5kgm5_variant },
 	{ .compatible = "samsung,s5kgn1", .data = &s5kgn1_variant },
+	{ .compatible = "samsung,s5kgnk", .data = &s5kgnk_variant },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, s5kgn1_of_match);

@@ -16,7 +16,9 @@ description:
 
 properties:
   compatible:
-    const: google,gs201-csis
+    enum:
+      - google,gs201-csis
+      - google,zumapro-csis
 
   reg:
     minItems: 3
@@ -47,14 +49,18 @@ properties:
       - const: wdma
 
   clocks:
+    minItems: 2
     items:
       - description: the camera block's DVFS domain
       - description: the bus (INT) DVFS domain
+      - description: the ISP-FE NOC clock (zumapro)
 
   clock-names:
+    minItems: 2
     items:
       - const: cam
       - const: int
+      - const: ispfe
 
   phys:
     maxItems: 1
@@ -62,13 +68,13 @@ properties:
 
   google,csis-link:
     $ref: /schemas/types.yaml#/definitions/uint32
-    maximum: 7
+    maximum: 11
     description: Index of the CSIS link.
 
   google,wdma-context:
     $ref: /schemas/types.yaml#/definitions/uint32
-    maximum: 3
-    description: Index of the CSIS WDMA context.
+    maximum: 5
+    description: Index of the CSIS WDMA or LoCH context.
 
   google,csis-sysreg:
     $ref: /schemas/types.yaml#/definitions/phandle
@@ -133,8 +139,17 @@ required:
   - phys
   - google,csis-link
   - google,wdma-context
-  - google,csis-sysreg
   - port
+
+allOf:
+  - if:
+      properties:
+        compatible:
+          contains:
+            const: google,gs201-csis
+    then:
+      required:
+        - google,csis-sysreg
 
 additionalProperties: false
 

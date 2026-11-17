@@ -779,6 +779,33 @@
 			};
 		};
 
+		usi1: usi@108800c0 {
+			compatible = "google,zumapro-usi", "samsung,exynos850-usi";
+			reg = <0x0 0x108800c0 0x20>;
+			clocks = <&cmu_peric0 CLK_GOUT_PERIC0_USI1_PCLK>,
+				 <&cmu_peric0 CLK_GOUT_PERIC0_USI1_IPCLK>;
+			clock-names = "pclk", "ipclk";
+			samsung,sysreg = <&sysreg_peric0 0x0>;
+			samsung,mode = <USI_MODE_I2C>;
+			#address-cells = <1>;
+			#size-cells = <1>;
+			ranges = <0x10880000 0x0 0x10880000 0x1000>;
+			status = "disabled";
+
+			hsi2c1: i2c@10880000 {
+				compatible = "google,zumapro-hsi2c",
+					     "samsung,exynosautov9-hsi2c";
+				reg = <0x10880000 0xc0>;
+				interrupts = <GIC_SPI 642 IRQ_TYPE_LEVEL_HIGH>;
+				clocks = <&cmu_peric0 CLK_GOUT_PERIC0_USI1_IPCLK>,
+					 <&cmu_peric0 CLK_GOUT_PERIC0_USI1_PCLK>;
+				clock-names = "hsi2c", "hsi2c_pclk";
+				#address-cells = <1>;
+				#size-cells = <0>;
+				status = "disabled";
+			};
+		};
+
 		usi2: usi@108900c0 {
 			compatible = "google,zumapro-usi", "samsung,exynos850-usi";
 			reg = <0x0 0x108900c0 0x20>;
@@ -1821,6 +1848,112 @@
 				     <GIC_SPI 242 IRQ_TYPE_LEVEL_HIGH>,
 				     <GIC_SPI 241 IRQ_TYPE_LEVEL_HIGH>;
 			interrupt-names = "frame_start", "frame_done", "extra";
+			status = "disabled";
+		};
+
+		sysreg_ispfe: syscon@1c020000 {
+			compatible = "google,zumapro-ispfe-sysreg", "syscon";
+			reg = <0x0 0x1c020000 0x10000>;
+		};
+
+		csis0: csis@1c040000 {
+			compatible = "google,zumapro-csis";
+			reg = <0x0 0x1c040000 0x1000>,
+			      <0x0 0x1c320000 0x200>,
+			      <0x0 0x1c320400 0x400>;
+			reg-names = "link", "dma", "wdma";
+			interrupts = <GIC_SPI 467 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 479 IRQ_TYPE_LEVEL_HIGH>;
+			interrupt-names = "link", "wdma";
+			clocks = <&acpm_ipc ZUMAPRO_CLK_ACPM_DVFS_CAM>,
+				 <&acpm_ipc ZUMAPRO_CLK_ACPM_DVFS_INT>,
+				 <&cmu_top CLK_DOUT_ISPFE_NOC>;
+			clock-names = "cam", "int", "ispfe";
+			phys = <&csis_dcphy 0>;
+			google,csis-link = <0>;
+			google,wdma-context = <0>;
+			status = "disabled";
+
+			port {
+				csis0_in: endpoint { };
+			};
+		};
+
+		csis1: csis@1c050000 {
+			compatible = "google,zumapro-csis";
+			reg = <0x0 0x1c050000 0x1000>,
+			      <0x0 0x1c320000 0x200>,
+			      <0x0 0x1c320400 0x400>;
+			reg-names = "link", "dma", "wdma";
+			interrupts = <GIC_SPI 468 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 479 IRQ_TYPE_LEVEL_HIGH>;
+			interrupt-names = "link", "wdma";
+			clocks = <&acpm_ipc ZUMAPRO_CLK_ACPM_DVFS_CAM>,
+				 <&acpm_ipc ZUMAPRO_CLK_ACPM_DVFS_INT>,
+				 <&cmu_top CLK_DOUT_ISPFE_NOC>;
+			clock-names = "cam", "int", "ispfe";
+			phys = <&csis_dcphy 1>;
+			google,csis-link = <1>;
+			google,wdma-context = <0>;
+			status = "disabled";
+
+			port {
+				csis1_in: endpoint { };
+			};
+		};
+
+		csis2: csis@1c060000 {
+			compatible = "google,zumapro-csis";
+			reg = <0x0 0x1c060000 0x1000>,
+			      <0x0 0x1c320000 0x200>,
+			      <0x0 0x1c320400 0x400>;
+			reg-names = "link", "dma", "wdma";
+			interrupts = <GIC_SPI 469 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 479 IRQ_TYPE_LEVEL_HIGH>;
+			interrupt-names = "link", "wdma";
+			clocks = <&acpm_ipc ZUMAPRO_CLK_ACPM_DVFS_CAM>,
+				 <&acpm_ipc ZUMAPRO_CLK_ACPM_DVFS_INT>,
+				 <&cmu_top CLK_DOUT_ISPFE_NOC>;
+			clock-names = "cam", "int", "ispfe";
+			phys = <&csis_dcphy 2>;
+			google,csis-link = <2>;
+			google,wdma-context = <0>;
+			status = "disabled";
+
+			port {
+				csis2_in: endpoint { };
+			};
+		};
+
+		csis6: csis@1c0a0000 {
+			compatible = "google,zumapro-csis";
+			reg = <0x0 0x1c0a0000 0x1000>,
+			      <0x0 0x1c320000 0x200>,
+			      <0x0 0x1c320400 0x400>;
+			reg-names = "link", "dma", "wdma";
+			interrupts = <GIC_SPI 473 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 479 IRQ_TYPE_LEVEL_HIGH>;
+			interrupt-names = "link", "wdma";
+			clocks = <&acpm_ipc ZUMAPRO_CLK_ACPM_DVFS_CAM>,
+				 <&acpm_ipc ZUMAPRO_CLK_ACPM_DVFS_INT>,
+				 <&cmu_top CLK_DOUT_ISPFE_NOC>;
+			clock-names = "cam", "int", "ispfe";
+			phys = <&csis_dcphy 6>;
+			google,csis-link = <6>;
+			google,wdma-context = <0>;
+			status = "disabled";
+
+			port {
+				csis6_in: endpoint { };
+			};
+		};
+
+		csis_dcphy: phy@1c100000 {
+			compatible = "google,zumapro-mipi-dcphy-rx";
+			reg = <0x0 0x1c100000 0x4000>;
+			#phy-cells = <1>;
+			samsung,pmu-syscon = <&pmu_system_controller 0x3ebc>;
+			google,reset-sysreg = <&sysreg_ispfe 0x500>;
 			status = "disabled";
 		};
 

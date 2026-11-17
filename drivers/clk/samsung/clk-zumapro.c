@@ -751,7 +751,7 @@ static const struct samsung_cmu_info hsi0_cmu __initconst = {
 };
 
 /*
- * CMU_PERIC0, 0x10800000. Only the UFS VCC GPIO clock is controlled. USI2
+ * CMU_PERIC0, 0x10800000. Only the UFS VCC GPIO clock is controlled. USI1
  * to USI6 (the cameras', the camera power chips' and the battery's I2C
  * buses) are firmware-owned: their user muxes and dividers are read-only,
  * their gates read-only gates, fed by CMU_TOP's PERIC0 IP clock.
@@ -762,6 +762,8 @@ PNAME(mout_peric0_usi_user_parents) = { "oscclk", "zumapro_dout_peric0_ip" };
 static const struct samsung_mux_clock peric0_muxes[] __initconst = {
 	MUX_F(CLK_MOUT_PERIC0_NOC_USER, "zumapro_peric0_noc_user",
 	      peric0_noc_user_parents, 0x600, 4, 1, 0, CLK_MUX_READ_ONLY),
+	MUX_F(CLK_MOUT_PERIC0_USI1_USER, "zumapro_mout_peric0_usi1_user",
+	      mout_peric0_usi_user_parents, 0x650, 4, 1, 0, CLK_MUX_READ_ONLY),
 	MUX_F(CLK_MOUT_PERIC0_USI2_USER, "zumapro_mout_peric0_usi2_user",
 	      mout_peric0_usi_user_parents, 0x660, 4, 1, 0, CLK_MUX_READ_ONLY),
 	MUX_F(CLK_MOUT_PERIC0_USI3_USER, "zumapro_mout_peric0_usi3_user",
@@ -775,6 +777,8 @@ static const struct samsung_mux_clock peric0_muxes[] __initconst = {
 };
 
 static const struct samsung_div_clock peric0_dividers[] __initconst = {
+	DIV_F(CLK_DOUT_PERIC0_USI1, "zumapro_dout_peric0_usi1",
+	      "zumapro_mout_peric0_usi1_user", 0x1810, 0, 4, 0, CLK_DIVIDER_READ_ONLY),
 	DIV_F(CLK_DOUT_PERIC0_USI2, "zumapro_dout_peric0_usi2",
 	      "zumapro_mout_peric0_usi2_user", 0x1814, 0, 4, 0, CLK_DIVIDER_READ_ONLY),
 	DIV_F(CLK_DOUT_PERIC0_USI3, "zumapro_dout_peric0_usi3",
@@ -799,6 +803,12 @@ static const struct samsung_gate_clock peric0_gates[] __initconst = {
 };
 
 static const struct samsung_gate_clock peric0_ro_gates[] __initconst = {
+	GATE(CLK_GOUT_PERIC0_USI1_IPCLK, "zumapro_gout_peric0_usi1_ipclk",
+	     "zumapro_dout_peric0_usi1", 0x2070, 21, CLK_IGNORE_UNUSED, 0),
+	GATE(CLK_GOUT_PERIC0_USI1_PCLK, "zumapro_gout_peric0_usi1_pclk",
+	     "zumapro_peric0_noc_user", 0x2074, 21, CLK_IGNORE_UNUSED, 0),
+	GATE(CLK_GOUT_PERIC0_USI1_RSTNSYNC, "zumapro_gout_peric0_usi1_rstnsync",
+	     "zumapro_dout_peric0_usi1", 0x20d0, 21, CLK_IGNORE_UNUSED, 0),
 	GATE(CLK_GOUT_PERIC0_USI2_IPCLK, "zumapro_gout_peric0_usi2_ipclk",
 	     "zumapro_dout_peric0_usi2", 0x2078, 21, CLK_IGNORE_UNUSED, 0),
 	GATE(CLK_GOUT_PERIC0_USI2_PCLK, "zumapro_gout_peric0_usi2_pclk",
@@ -844,7 +854,7 @@ static const struct samsung_cmu_info peric0_cmu __initconst = {
 	.nr_gate_clks = ARRAY_SIZE(peric0_gates),
 	.ro_gate_clks = peric0_ro_gates,
 	.nr_ro_gate_clks = ARRAY_SIZE(peric0_ro_gates),
-	.nr_clk_ids = CLK_GOUT_PERIC0_SYSREG + 1,
+	.nr_clk_ids = CLK_GOUT_PERIC0_USI1_RSTNSYNC + 1,
 	.clk_regs = peric0_regs,
 	.nr_clk_regs = ARRAY_SIZE(peric0_regs),
 	.clk_name = "bus",

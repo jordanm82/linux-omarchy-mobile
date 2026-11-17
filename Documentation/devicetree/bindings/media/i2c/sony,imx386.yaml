@@ -19,7 +19,9 @@ allOf:
 
 properties:
   compatible:
-    const: sony,imx386
+    enum:
+      - sony,imx386
+      - sony,imx858
 
   reg:
     maxItems: 1
@@ -79,6 +81,10 @@ properties:
         unevaluatedProperties: false
 
         properties:
+          bus-type:
+            enum:
+              - 1 # MEDIA_BUS_TYPE_CSI2_CPHY
+              - 4 # MEDIA_BUS_TYPE_CSI2_DPHY
           data-lanes:
             minItems: 2
             maxItems: 4

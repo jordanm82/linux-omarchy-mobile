@@ -144,8 +144,27 @@ static const char * const imx386_test_pattern_menu[] = {
 	"Colour Bars With Fade to Grey", "Pseudorandom Sequence (PN9)",
 };
 
+struct imx386_variant {
+	const char *name;
+	const char *model;
+	u16 chip_id;
+};
+
+static const struct imx386_variant imx386_variant = {
+	.name = "IMX386",
+	.model = "imx386",
+	.chip_id = IMX386_CHIP_ID,
+};
+
+static const struct imx386_variant imx858_variant = {
+	.name = "IMX858",
+	.model = "imx858",
+	.chip_id = 0x0858,
+};
+
 struct imx386 {
 	struct device *dev;
+	const struct imx386_variant *var;
 	struct regmap *regmap;
 	struct v4l2_subdev sd;
 	struct media_pad pad;
@@ -297,7 +316,7 @@ static int imx386_load_data(struct imx386 *s)
 	h = (const void *)s->fw->data;
 	if (le32_to_cpu(h->magic) != IMX386_FW_MAGIC ||
 	    le16_to_cpu(h->version) != IMX386_FW_VERSION ||
-	    le16_to_cpu(h->chip_id) != IMX386_CHIP_ID)
+	    le16_to_cpu(h->chip_id) != s->var->chip_id)
 		goto bad;
 
 	s->num_modes = le16_to_cpu(h->num_modes);
@@ -354,14 +373,14 @@ static int imx386_load_data(struct imx386 *s)
 	return 0;
 
 bad:
-	dev_err(s->dev, "%s: not a valid IMX386 data file\n", name);
+	dev_err(s->dev, "%s: not a valid %s data file\n", name, s->var->name);
 	return -EINVAL;
 }
 
 static int imx386_check_link_freqs(struct imx386 *s)
 {
 	struct fwnode_handle *ep;
-	struct v4l2_fwnode_endpoint bus = { .bus_type = V4L2_MBUS_CSI2_DPHY };
+	struct v4l2_fwnode_endpoint bus = { .bus_type = V4L2_MBUS_UNKNOWN };
 	unsigned int i, j;
 	int ret;
 
@@ -897,12 +916,12 @@ static int imx386_identify(struct imx386 *s)
 	if (ret)
 		return dev_err_probe(s->dev, ret, "chip ID read failed\n");
 
-	if (id != IMX386_CHIP_ID)
+	if (id != s->var->chip_id)
 		return dev_err_probe(s->dev, -ENODEV,
-				     "chip ID 0x%04llx, expected 0x%04x\n",
-				     id, IMX386_CHIP_ID);
+				     "chip ID 0x%04llx, expected 0x%04x (%s)\n",
+				     id, s->var->chip_id, s->var->name);
 
-	dev_info(s->dev, "model 0x%04llx\n", id);
+	dev_info(s->dev, "%s, model 0x%04llx\n", s->var->name, id);
 
 	return 0;
 }
@@ -919,7 +938,12 @@ static int imx386_probe(struct i2c_client *client)
 		return -ENOMEM;
 
 	s->dev = dev;
+	s->var = device_get_match_data(dev);
+	if (!s->var)
+		return -ENODEV;
+
 	v4l2_i2c_subdev_init(&s->sd, client, &imx386_subdev_ops);
+	v4l2_i2c_subdev_set_name(&s->sd, client, s->var->model, NULL);
 	s->sd.internal_ops = &imx386_internal_ops;
 
 	s->regmap = devm_cci_regmap_init_i2c(client, 16);
@@ -1042,7 +1066,8 @@ static DEFINE_RUNTIME_DEV_PM_OPS(imx386_pm_ops, imx386_power_off,
 				 imx386_power_on, NULL);
 
 static const struct of_device_id imx386_of_match[] = {
-	{ .compatible = "sony,imx386" },
+	{ .compatible = "sony,imx386", .data = &imx386_variant },
+	{ .compatible = "sony,imx858", .data = &imx858_variant },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, imx386_of_match);

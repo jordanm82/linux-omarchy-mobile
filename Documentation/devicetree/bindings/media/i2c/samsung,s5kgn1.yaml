@@ -32,7 +32,9 @@ allOf:
   - if:
       properties:
         compatible:
-          const: samsung,s5kgm5
+          enum:
+            - samsung,s5kgm5
+            - samsung,s5kgnk
     then:
       required:
         - vana-supply
@@ -52,6 +54,7 @@ properties:
       - samsung,s5k3j1
       - samsung,s5kgm5
       - samsung,s5kgn1
+      - samsung,s5kgnk
 
   reg:
     maxItems: 1
