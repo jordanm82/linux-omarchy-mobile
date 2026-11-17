@@ -12,6 +12,7 @@
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/input/linux-event-codes.h>
 #include <dt-bindings/leds/common.h>
+#include <dt-bindings/media/video-interfaces.h>
 #include <dt-bindings/usb/pd.h>
 #include "../exynos-pinctrl.h"
 #include "zumapro.dtsi"
@@ -220,7 +221,6 @@
 		startup-delay-us = <2000>;
 		gpio = <&s2mpg15_gpio 2 GPIO_ACTIVE_HIGH>;
 		enable-active-high;
-		status = "disabled";
 	};
 
 	cam_main_vdig: regulator-cam-main-vdig {
@@ -230,7 +230,6 @@
 		regulator-max-microvolt = <1050000>;
 		gpio = <&s2mpg14_gpio 0 GPIO_ACTIVE_HIGH>;
 		enable-active-high;
-		status = "disabled";
 	};
 
 	cam_main_ois_vm: regulator-cam-main-ois-vm {
@@ -262,6 +261,14 @@
 		size = <0x04000000>;
 		alignment = <0x0 0x00200000>;
 		alloc-ranges = <0x0 0x98000000 0x06000000>;
+	};
+
+	camera_pool: camera-pool {
+		compatible = "shared-dma-pool";
+		reusable;
+		size = <0x08000000>;
+		alignment = <0x0 0x00200000>;
+		alloc-ranges = <0x0 0x9e000000 0x1a000000>;
 	};
 
 	wifi_dma_pool: wifi-dma-pool {
@@ -486,7 +493,6 @@
 		vin5-supply = <&cam_pp3200_bb>;
 		vin6-supply = <&cam_pp1350>;
 		vin7-supply = <&cam_pp1350>;
-		status = "disabled";
 
 		regulators {
 			cam_ldo1: ldo1 {
@@ -530,6 +536,18 @@
 				regulator-min-microvolt = <1150000>;
 				regulator-max-microvolt = <1150000>;
 			};
+
+			cam_sw1: sw1 {
+				regulator-name = "cam-sw1";
+			};
+
+			cam_sw2: sw2 {
+				regulator-name = "cam-sw2";
+			};
+
+			cam_sw3: sw3 {
+				regulator-name = "cam-sw3";
+			};
 		};
 	};
 
@@ -542,111 +560,221 @@
 		regulator-max-microvolt = <3200000>;
 		regulator-enable-ramp-delay = <2000>;
 		regulator-initial-mode = <1>;
-		status = "disabled";
 	};
 };
 
-/*
- * Camera power-test probes (bring-up only, disabled until enabled by an
- * overlay): ultrawide module on hsi2c2 (sensor 0x1a, EEPROM 0x50) and rear main
- * module on hsi2c5 (sensor 0x3d).
- */
+/* Telephoto camera: Sony IMX858 (0x33) -> CSIS link 2 (2 C-PHY trios). */
+&hsi2c1 {
+	clock-frequency = <950000>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&hsi2c1_bus>;
+	status = "okay";
+
+	camera@33 {
+		compatible = "sony,imx858";
+		reg = <0x33>;
+		clocks = <&cmu_top CLK_DOUT_CIS_CLK2>;
+		assigned-clocks = <&cmu_top CLK_MOUT_CIS_CLK2>,
+				  <&cmu_top CLK_DOUT_CIS_CLK2>;
+		assigned-clock-parents = <&oscclk>;
+		assigned-clock-rates = <0>, <24576000>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&cam_tele_mclk_on>;
+		reset-gpios = <&gpp2 2 GPIO_ACTIVE_LOW>;
+		vbb-supply = <&cam_pp3200_bb>;
+		vbuck-supply = <&cam_pp1350>;
+		vif-supply = <&cam_vio>;
+		vdig-supply = <&cam_ldo7>;
+		vana-supply = <&cam_ldo3>;
+		sony,power-delays-us = <1000 1000 6000>;
+		firmware-name = "omamobile/camera/imx858-tele.bin";
+		orientation = <1>;
+		rotation = <90>;
+
+		port {
+			tele_out: endpoint {
+				remote-endpoint = <&csis2_in>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_CPHY>;
+				data-lanes = <1 2>;
+				link-frequencies = /bits/ 64 <1199497846>;
+			};
+		};
+	};
+};
+
+/* Ultrawide camera: Sony IMX858 (0x1a) -> CSIS link 1 (3 C-PHY trios). */
 &hsi2c2 {
 	clock-frequency = <1000000>;
 	pinctrl-names = "default";
 	pinctrl-0 = <&hsi2c2_bus>;
-	status = "disabled";
+	status = "okay";
 
-	cam_uw_probe: camera@1a {
-		compatible = "google,gs201-camera-power-test";
+	camera@1a {
+		compatible = "sony,imx858";
 		reg = <0x1a>;
 		clocks = <&cmu_top CLK_DOUT_CIS_CLK0>;
 		assigned-clocks = <&cmu_top CLK_MOUT_CIS_CLK0>,
 				  <&cmu_top CLK_DOUT_CIS_CLK0>;
 		assigned-clock-parents = <&oscclk>;
 		assigned-clock-rates = <0>, <24576000>;
-		pinctrl-names = "on", "off";
+		pinctrl-names = "default";
 		pinctrl-0 = <&cam_uw_mclk_on>;
-		pinctrl-1 = <&cam_uw_mclk_off>;
 		reset-gpios = <&gpp4 2 GPIO_ACTIVE_LOW>;
-		google,supply-names = "pp3200", "pp1350", "dvdd", "avdd",
-				      "dovdd", "afvm";
-		pp3200-supply = <&cam_pp3200_bb>;
-		pp1350-supply = <&cam_pp1350>;
-		dvdd-supply = <&cam_ldo6>;
-		avdd-supply = <&cam_ldo2>;
-		dovdd-supply = <&cam_vio>;
-		afvm-supply = <&cam_ldo4>;
-		google,supply-on-delays-us = <0 0 0 0 1000 8000>;
-		google,supply-off-delays-us = <2000 7000 0 0 0 1000>;
-		google,mclk-delay-us = <5000>;
-		google,reset-delay-us = <5000>;
-		google,readable-registers = <0x0016 0x0017 0x0018 0x0000>;
-		status = "disabled";
-	};
+		vbb-supply = <&cam_pp3200_bb>;
+		vbuck-supply = <&cam_pp1350>;
+		vif-supply = <&cam_vio>;
+		vdig-supply = <&cam_ldo6>;
+		vana-supply = <&cam_ldo2>;
+		sony,power-delays-us = <1000 5000 5000>;
+		firmware-name = "omamobile/camera/imx858-uw.bin";
+		orientation = <1>;
+		rotation = <90>;
 
-	cam_uw_eeprom_probe: eeprom@50 {
-		compatible = "google,gs201-camera-power-test";
-		reg = <0x50>;
-		clocks = <&cmu_top CLK_DOUT_CIS_CLK0>;
-		pinctrl-names = "on", "off";
-		pinctrl-0 = <&cam_uw_mclk_on>;
-		pinctrl-1 = <&cam_uw_mclk_off>;
-		reset-gpios = <&gpp4 2 GPIO_ACTIVE_LOW>;
-		google,supply-names = "pp3200", "pp1350", "dvdd", "avdd",
-				      "dovdd", "afvm";
-		pp3200-supply = <&cam_pp3200_bb>;
-		pp1350-supply = <&cam_pp1350>;
-		dvdd-supply = <&cam_ldo6>;
-		avdd-supply = <&cam_ldo2>;
-		dovdd-supply = <&cam_vio>;
-		afvm-supply = <&cam_ldo4>;
-		google,supply-on-delays-us = <0 0 0 0 1000 8000>;
-		google,supply-off-delays-us = <2000 7000 0 0 0 1000>;
-		google,mclk-delay-us = <5000>;
-		google,reset-delay-us = <5000>;
-		google,readable-registers = <0x0000 0x0001>;
-		status = "disabled";
+		port {
+			uw_out: endpoint {
+				remote-endpoint = <&csis1_in>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_CPHY>;
+				data-lanes = <1 2 3>;
+				link-frequencies = /bits/ 64 <980992000>;
+			};
+		};
 	};
 };
 
+/* Front camera: Sony IMX858 (0x1a) -> CSIS link 6 (3 C-PHY trios). */
+&hsi2c3 {
+	clock-frequency = <1000000>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&hsi2c3_bus>;
+	status = "okay";
+
+	camera@1a {
+		compatible = "sony,imx858";
+		reg = <0x1a>;
+		clocks = <&cmu_top CLK_DOUT_CIS_CLK1>;
+		assigned-clocks = <&cmu_top CLK_MOUT_CIS_CLK1>,
+				  <&cmu_top CLK_DOUT_CIS_CLK1>;
+		assigned-clock-parents = <&oscclk>;
+		assigned-clock-rates = <0>, <24576000>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&cam_front_mclk_on>;
+		reset-gpios = <&gpp6 2 GPIO_ACTIVE_LOW>;
+		vbb-supply = <&cam_pp3200_bb>;
+		vbuck-supply = <&cam_pp1350>;
+		vif-supply = <&cam_vio>;
+		vdig-supply = <&cam_sw1>;
+		vana-supply = <&cam_sw2>;
+		sony,power-delays-us = <3000 6000 1000>;
+		firmware-name = "omamobile/camera/imx858-front.bin";
+		orientation = <0>;
+		rotation = <90>;
+
+		port {
+			front_out: endpoint {
+				remote-endpoint = <&csis6_in>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_CPHY>;
+				data-lanes = <1 2 3>;
+				link-frequencies = /bits/ 64 <980992000>;
+			};
+		};
+	};
+};
+
+/* Rear main camera: Samsung S5KGNK (0x3d) -> CSIS link 0 (3 C-PHY trios). */
 &hsi2c5 {
 	clock-frequency = <1000000>;
 	pinctrl-names = "default";
 	pinctrl-0 = <&hsi2c5_bus>;
-	status = "disabled";
+	status = "okay";
 
-	cam_main_probe: camera@3d {
-		compatible = "google,gs201-camera-power-test";
+	camera@3d {
+		compatible = "samsung,s5kgnk";
 		reg = <0x3d>;
 		clocks = <&cmu_top CLK_DOUT_CIS_CLK3>;
 		assigned-clocks = <&cmu_top CLK_MOUT_CIS_CLK3>,
 				  <&cmu_top CLK_DOUT_CIS_CLK3>;
 		assigned-clock-parents = <&oscclk>;
 		assigned-clock-rates = <0>, <24576000>;
-		pinctrl-names = "on", "off";
+		pinctrl-names = "default";
 		pinctrl-0 = <&cam_main_mclk_on>;
-		pinctrl-1 = <&cam_main_mclk_off>;
 		reset-gpios = <&gpp10 2 GPIO_ACTIVE_LOW>;
-		google,supply-names = "pp3200", "pp1350", "avana", "vdig",
-				      "dovdd", "oisavdd", "afvm", "oisvm";
-		pp3200-supply = <&cam_pp3200_bb>;
-		pp1350-supply = <&cam_pp1350>;
-		avana-supply = <&cam_ldo1>;
+		vbb-supply = <&cam_pp3200_bb>;
+		vbuck-supply = <&cam_pp1350>;
+		vio-supply = <&cam_vio>;
 		vdig-supply = <&cam_main_vdig>;
-		dovdd-supply = <&cam_vio>;
-		oisavdd-supply = <&cam_ldo5>;
-		afvm-supply = <&cam_ldo4>;
-		oisvm-supply = <&cam_main_ois_vm>;
-		google,supply-on-delays-us = <0 0 1000 1000 1000 0 0 1000>;
-		google,supply-off-delays-us = <2000 7000 1000 1000 1000 1000 0 0>;
-		google,mclk-delay-us = <9000>;
-		google,reset-delay-us = <1000>;
-		google,reset-before-mclk;
-		google,readable-registers = <0x0000 0x0002>;
-		google,reg-value-bytes = <2>;
-		status = "disabled";
+		vana-supply = <&cam_ldo1>;
+		samsung,power-delays-us = <0 1000 1000 9000>;
+		firmware-name = "omamobile/camera/s5kgnk-main.bin";
+		orientation = <1>;
+		rotation = <90>;
+
+		port {
+			main_out: endpoint {
+				remote-endpoint = <&csis0_in>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_CPHY>;
+				data-lanes = <1 2 3>;
+				link-frequencies = /bits/ 64 <1359872000>;
+			};
+		};
 	};
+};
+
+&csis_dcphy {
+	firmware-name = "omamobile/camera/zumapro-dcphy.bin";
+	google,link-firmware-names =
+		"omamobile/camera/zumapro-dcphy-rear-normal.bin",
+		"omamobile/camera/zumapro-dcphy-rear-normal.bin",
+		"omamobile/camera/zumapro-dcphy-rear-tele.bin",
+		"",
+		"",
+		"",
+		"omamobile/camera/zumapro-dcphy-front-normal.bin";
+	status = "okay";
+};
+
+&csis0 {
+	memory-region = <&camera_pool>;
+	google,lrte-packet-delimiters;
+	status = "okay";
+};
+
+&csis0_in {
+	remote-endpoint = <&main_out>;
+	bus-type = <MEDIA_BUS_TYPE_CSI2_CPHY>;
+	data-lanes = <1 2 3>;
+};
+
+&csis1 {
+	memory-region = <&camera_pool>;
+	status = "okay";
+};
+
+&csis1_in {
+	remote-endpoint = <&uw_out>;
+	bus-type = <MEDIA_BUS_TYPE_CSI2_CPHY>;
+	data-lanes = <1 2 3>;
+};
+
+&csis2 {
+	memory-region = <&camera_pool>;
+	status = "okay";
+};
+
+&csis2_in {
+	remote-endpoint = <&tele_out>;
+	bus-type = <MEDIA_BUS_TYPE_CSI2_CPHY>;
+	data-lanes = <1 2>;
+};
+
+&csis6 {
+	memory-region = <&camera_pool>;
+	status = "okay";
+};
+
+&csis6_in {
+	remote-endpoint = <&front_out>;
+	bus-type = <MEDIA_BUS_TYPE_CSI2_CPHY>;
+	data-lanes = <1 2 3>;
 };
 
 /*
@@ -932,6 +1060,21 @@
 		samsung,pin-drv = <0>;
 	};
 
+	cam_front_mclk_off: cam-front-mclk-off-pins {
+		samsung,pins = "gpp5-0";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_OUTPUT>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_DOWN>;
+		samsung,pin-val = <0>;
+		samsung,pin-drv = <2>;
+	};
+
+	cam_front_mclk_on: cam-front-mclk-on-pins {
+		samsung,pins = "gpp5-0";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_2>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
+		samsung,pin-drv = <2>;
+	};
+
 	cam_main_mclk_off: cam-main-mclk-off-pins {
 		samsung,pins = "gpp9-0";
 		samsung,pin-function = <EXYNOS_PIN_FUNC_OUTPUT>;
@@ -942,6 +1085,21 @@
 
 	cam_main_mclk_on: cam-main-mclk-on-pins {
 		samsung,pins = "gpp9-0";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_2>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
+		samsung,pin-drv = <2>;
+	};
+
+	cam_tele_mclk_off: cam-tele-mclk-off-pins {
+		samsung,pins = "gpp7-0";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_OUTPUT>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_DOWN>;
+		samsung,pin-val = <0>;
+		samsung,pin-drv = <2>;
+	};
+
+	cam_tele_mclk_on: cam-tele-mclk-on-pins {
+		samsung,pins = "gpp7-0";
 		samsung,pin-function = <EXYNOS_PIN_FUNC_2>;
 		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
 		samsung,pin-drv = <2>;
@@ -962,8 +1120,22 @@
 		samsung,pin-drv = <2>;
 	};
 
+	hsi2c1_bus: hsi2c1-bus-pins {
+		samsung,pins = "gpp2-0", "gpp2-1";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_3>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_UP>;
+		samsung,pin-drv = <0>;
+	};
+
 	hsi2c2_bus: hsi2c2-bus-pins {
 		samsung,pins = "gpp4-0", "gpp4-1";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_3>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_UP>;
+		samsung,pin-drv = <0>;
+	};
+
+	hsi2c3_bus: hsi2c3-bus-pins {
+		samsung,pins = "gpp6-0", "gpp6-1";
 		samsung,pin-function = <EXYNOS_PIN_FUNC_3>;
 		samsung,pin-pud = <EXYNOS_PIN_PULL_UP>;
 		samsung,pin-drv = <0>;
@@ -1004,6 +1176,22 @@
 		samsung,pins = "gpp24-3";
 		samsung,pin-function = <EXYNOS_PIN_FUNC_INPUT>;
 		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
+		samsung,pin-drv = <0>;
+	};
+
+	cam_tele_afois_off: cam-tele-afois-off-pins {
+		samsung,pins = "gpp24-2";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_OUTPUT>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_DOWN>;
+		samsung,pin-val = <0>;
+		samsung,pin-drv = <0>;
+	};
+
+	cam_tele_afois_on: cam-tele-afois-on-pins {
+		samsung,pins = "gpp24-2";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_OUTPUT>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
+		samsung,pin-val = <1>;
 		samsung,pin-drv = <0>;
 	};
 
@@ -1193,6 +1381,22 @@
 };
 
 &usbdrd_phy {
+	status = "okay";
+};
+
+&usi1 {
+	status = "okay";
+};
+
+&usi2 {
+	status = "okay";
+};
+
+&usi3 {
+	status = "okay";
+};
+
+&usi5 {
 	status = "okay";
 };
 

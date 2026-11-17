@@ -59,6 +59,14 @@ properties:
       public, as a data file loaded when a link first powers on. Without
       it no link powers on.
 
+  google,link-firmware-names:
+    $ref: /schemas/types.yaml#/definitions/string-array
+    maxItems: 12
+    description:
+      Optional per-link overrides for firmware-name indexed by CSIS link
+      (for cameras that ship a board CTLE preset). Empty strings keep the
+      controller's default firmware-name.
+
   power-domains:
     maxItems: 1
 

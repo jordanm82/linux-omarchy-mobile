@@ -705,6 +705,44 @@ static int samsung_gpio_direction_output(struct gpio_chip *gc, unsigned offset,
 	return ret;
 }
 
+/* gpiolib gpio_get_direction callback function. */
+static int samsung_gpio_get_direction(struct gpio_chip *gc, unsigned int offset)
+{
+	const struct samsung_pin_bank_type *type;
+	struct samsung_pin_bank *bank = gpiochip_get_data(gc);
+	struct samsung_pinctrl_drv_data *drvdata = bank->drvdata;
+	void __iomem *reg;
+	unsigned long flags;
+	u32 data, mask, shift;
+	int ret;
+
+	ret = clk_enable(drvdata->pclk);
+	if (ret) {
+		dev_err(drvdata->dev, "failed to enable clock\n");
+		return ret;
+	}
+
+	type = bank->type;
+	reg = bank->pctl_base + bank->pctl_offset
+			+ type->reg_offset[PINCFG_TYPE_FUNC];
+	mask = (1 << type->fld_width[PINCFG_TYPE_FUNC]) - 1;
+	shift = offset * type->fld_width[PINCFG_TYPE_FUNC];
+	if (shift >= 32) {
+		/* Some banks have two config registers */
+		shift -= 32;
+		reg += 4;
+	}
+
+	raw_spin_lock_irqsave(&bank->slock, flags);
+	data = (readl(reg) >> shift) & mask;
+	raw_spin_unlock_irqrestore(&bank->slock, flags);
+
+	clk_disable(drvdata->pclk);
+
+	return data == PIN_CON_FUNC_OUTPUT ? GPIO_LINE_DIRECTION_OUT :
+					     GPIO_LINE_DIRECTION_IN;
+}
+
 /*
  * gpiod_to_irq() callback function. Creates a mapping between a GPIO pin
  * and a virtual IRQ, if not already present.
@@ -1069,6 +1107,7 @@ static const struct gpio_chip samsung_gpiolib_chip = {
 	.free = gpiochip_generic_free,
 	.set = samsung_gpio_set,
 	.get = samsung_gpio_get,
+	.get_direction = samsung_gpio_get_direction,
 	.direction_input = samsung_gpio_direction_input,
 	.direction_output = samsung_gpio_direction_output,
 	.to_irq = samsung_gpio_to_irq,
