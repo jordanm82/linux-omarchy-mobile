@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/misc/qcom,qbt-handler.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Qualcomm ultrasonic under-display fingerprint sensor (AP side)
+
+maintainers:
+  - Jordan Mauriello <jordan.c.mauriello@gmail.com>
+
+description:
+  Qualcomm QFS4008 ultrasonic fingerprint sensor whose SPI bus is owned by a
+  trusted application in the secure world (Trusty), as on the Google Pixel 9
+  Pro. The application processor handles the power supply, optional wake-up /
+  interrupt lines, and the /dev/qbt_ipc and /dev/qbt_fd character devices.
+
+properties:
+  compatible:
+    const: qcom,qbt-handler
+
+  ipc-gpios:
+    maxItems: 1
+    description: Sensor IPC interrupt GPIO from the trusted application / ASIC.
+
+  finger-detect-gpios:
+    maxItems: 1
+    description: Optional wake-up / finger-detect interrupt GPIO.
+
+  intr2-gpios:
+    maxItems: 1
+    description: Optional secondary touch-sync GPIO driven by the AP.
+
+  vdd-supply:
+    description: Sensor power supply.
+
+  pinctrl-0:
+    maxItems: 1
+
+  pinctrl-names:
+    const: default
+
+required:
+  - compatible
+  - ipc-gpios
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/gpio/gpio.h>
+
+    fingerprint {
+        compatible = "qcom,qbt-handler";
+        ipc-gpios = <&gpa7 6 GPIO_ACTIVE_HIGH>;
+        vdd-supply = <&ldo22s>;
+        pinctrl-names = "default";
+        pinctrl-0 = <&qcomfp_intr1>;
+    };

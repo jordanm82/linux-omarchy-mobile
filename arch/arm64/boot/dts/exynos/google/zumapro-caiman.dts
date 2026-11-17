@@ -78,6 +78,19 @@
 	};
 
 	/*
+	 * Qualcomm QFS4008 ultrasonic under-display fingerprint sensor. Trusty's
+	 * qfs.app owns the SPI bus; Linux provides the 1.85 V supply, the AP
+	 * IPC interrupt (gpa7-6), and /dev/qbt_{fd,ipc}.
+	 */
+	fingerprint {
+		compatible = "qcom,qbt-handler";
+		ipc-gpios = <&gpa7 6 GPIO_ACTIVE_HIGH>;
+		vdd-supply = <&ldo22s>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&qcomfp_intr1>;
+	};
+
+	/*
 	 * The GPU's levels: the shader rates of caiman's GPU DVFS table up to
 	 * 890 MHz, each with its paired L2 rate through the ACPM "gpu" clock;
 	 * gpu-thermal in zumapro.dtsi throttles them from 85 C. 940 MHz stays
@@ -335,6 +348,13 @@
 				regulator-name = "cam-vio";
 				regulator-min-microvolt = <1850000>;
 				regulator-max-microvolt = <1850000>;
+			};
+
+			ldo22s: ldo22s {
+				regulator-name = "vdd_udfps";
+				regulator-min-microvolt = <1800000>;
+				regulator-max-microvolt = <1900000>;
+				regulator-always-on;
 			};
 		};
 	};
@@ -949,6 +969,13 @@
 
 	usb_pd_irq: usb-pd-irq-pins {
 		samsung,pins = "gpa8-3";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_UP>;
+		samsung,pin-drv = <0>;
+	};
+
+	qcomfp_intr1: qcomfp-intr1-pins {
+		samsung,pins = "gpa7-6";
 		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
 		samsung,pin-pud = <EXYNOS_PIN_PULL_UP>;
 		samsung,pin-drv = <0>;
