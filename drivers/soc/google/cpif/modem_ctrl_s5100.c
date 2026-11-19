@@ -27,6 +27,9 @@
 #if IS_ENABLED(CONFIG_S5910)
 #include <linux/s5910.h>
 #endif
+#if IS_ENABLED(CONFIG_CP_PMIC)
+#include "cp_pmic.h"
+#endif
 
 #include <linux/exynos-pci-ctrl.h>
 #include <linux/shm_ipc.h>
@@ -973,9 +976,38 @@ static void gpio_power_off_cp(struct modem_ctl *mc)
 #endif
 }
 
+static void gpio_power_off_cp_with_s5910_on(struct modem_ctl *mc)
+{
+#if IS_ENABLED(CONFIG_CP_WRESET_WA)
+	mif_gpio_set_value(&mc->cp_gpio[CP_GPIO_AP2CP_NRESET], 0, 50);
+	mif_gpio_set_value(&mc->cp_gpio[CP_GPIO_AP2CP_CP_PWR], 0, 0);
+#else
+	mif_gpio_set_value(&mc->cp_gpio[CP_GPIO_AP2CP_WAKEUP], 1, 10);
+	mif_gpio_set_value(&mc->cp_gpio[CP_GPIO_AP2CP_WAKEUP], 0, 0);
+	mif_gpio_set_value(&mc->cp_gpio[CP_GPIO_AP2CP_NRESET], 0, 0);
+#if IS_ENABLED(CONFIG_S5910)
+	if (mc->cp_ever_powered_on && mc->s5910_dev) {
+		udelay(10);
+		s5910_check_lpm_mode(mc->s5910_dev);
+		s5910_turn_on_sequence(mc->s5910_dev);
+		udelay(200);
+		s5910_check_lpm_mode(mc->s5910_dev);
+	}
+#endif
+	mif_gpio_set_value(&mc->cp_gpio[CP_GPIO_AP2CP_CP_WRST_N], 0, 0);
+	mif_gpio_set_value(&mc->cp_gpio[CP_GPIO_AP2CP_CP_PWR], 0, 30);
+	mif_gpio_set_value(&mc->cp_gpio[CP_GPIO_AP2CP_PM_WRST_N], 0, 50);
+#endif
+}
+
 static void gpio_power_offon_cp(struct modem_ctl *mc)
 {
-	gpio_power_off_cp(mc);
+	if (mc->variant == MODEM_SEC_5400)
+		gpio_power_off_cp_with_s5910_on(mc);
+	else
+		gpio_power_off_cp(mc);
+
+	mc->cp_ever_powered_on = true;
 
 #if IS_ENABLED(CONFIG_CP_WRESET_WA)
 	udelay(50);
@@ -986,6 +1018,8 @@ static void gpio_power_offon_cp(struct modem_ctl *mc)
 	mif_gpio_set_value(&mc->cp_gpio[CP_GPIO_AP2CP_CP_PWR], 1, 10);
 	mif_gpio_set_value(&mc->cp_gpio[CP_GPIO_AP2CP_NRESET], 1, 10);
 	mif_gpio_set_value(&mc->cp_gpio[CP_GPIO_AP2CP_CP_WRST_N], 1, 0);
+	if (mc->variant == MODEM_SEC_5400)
+		mif_gpio_set_value(&mc->cp_gpio[CP_GPIO_AP2CP_PARTIAL_RST_N], 1, 0);
 #endif
 }
 
@@ -1020,6 +1054,15 @@ static void gpio_power_wreset_cp(struct modem_ctl *mc)
 #endif
 }
 
+static void gpio_power_preset_cp(struct modem_ctl *mc)
+{
+	print_mc_state(mc);
+	mif_gpio_set_value(&mc->cp_gpio[CP_GPIO_AP2CP_PARTIAL_RST_N], 0, 50);
+	print_mc_state(mc);
+	mif_gpio_set_value(&mc->cp_gpio[CP_GPIO_AP2CP_PARTIAL_RST_N], 1, 50);
+	print_mc_state(mc);
+}
+
 static void clear_boot_stage(struct modem_ctl *mc)
 {
 	struct link_device *ld = get_current_link(mc->iod);
@@ -1036,8 +1079,15 @@ static void clear_boot_stage(struct modem_ctl *mc)
 			}
 		}
 
-		iowrite32(0, mld->msi_reg_base +
-			offsetof(struct msi_reg_type, boot_stage));
+		CLEAR_MSI_REG_FIELD(mld, boot_stage);
+		if (mc->variant == MODEM_SEC_5400) {
+			CLEAR_MSI_REG_FIELD(mld, flag_cafe);
+			CLEAR_MSI_REG_FIELD(mld, otp_version);
+			CLEAR_MSI_REG_FIELD(mld, sub_boot_stage);
+			CLEAR_MSI_REG_FIELD(mld, db_loop_cnt);
+			CLEAR_MSI_REG_FIELD(mld, db_received);
+			CLEAR_MSI_REG_FIELD(mld, boot_size);
+		}
 		val = ioread32(mld->msi_reg_base +
 			offsetof(struct msi_reg_type, boot_stage));
 		mif_info("Clear boot_stage == 0x%X\n", val);
@@ -1167,6 +1217,119 @@ exit:
 	return 0;
 }
 
+static int power_reset_partial_cp(struct modem_ctl *mc)
+{
+	struct s51xx_pcie *s51xx_pcie = NULL;
+	struct link_device *ld = get_current_link(mc->iod);
+	struct mem_link_device *mld = to_mem_link_device(ld);
+
+	if (ld->sbd_ipc && hrtimer_active(&mld->sbd_print_timer))
+		hrtimer_cancel(&mld->sbd_print_timer);
+
+	mif_info("%s: +++\n", mc->name);
+
+	mc->phone_state = STATE_CRASH_EXIT;
+	mif_disable_irq(&mc->cp_gpio_irq[CP_GPIO_IRQ_CP2AP_CP_ACTIVE]);
+	mif_disable_irq(&mc->cp_gpio_irq[CP_GPIO_IRQ_CP2AP_WAKEUP]);
+	drain_workqueue(mc->wakeup_wq);
+	pcie_clean_dislink(mc);
+
+	if (mc->s51xx_pdev != NULL)
+		s51xx_pcie = pci_get_drvdata(mc->s51xx_pdev);
+
+	if (s51xx_pcie && s51xx_pcie->link_status == 1) {
+		mif_info("link_status:%d\n", s51xx_pcie->link_status);
+		s51xx_pcie_save_state(mc->s51xx_pdev);
+		pcie_clean_dislink(mc);
+	}
+
+	mif_gpio_set_value(&mc->cp_gpio[CP_GPIO_AP2CP_DUMP_NOTI], 0, 0);
+
+	mif_info("s5100_cp_reset_required:%d\n", mc->s5100_cp_reset_required);
+	if (mc->s5100_cp_reset_required)
+		gpio_power_offon_cp(mc);
+	else
+		gpio_power_preset_cp(mc);
+
+	mif_gpio_set_value(&mc->cp_gpio[CP_GPIO_AP2CP_AP_ACTIVE], 1, 0);
+	print_mc_state(mc);
+
+	mif_info("---\n");
+
+	return 0;
+}
+
+static int power_reset_warm_cp(struct modem_ctl *mc)
+{
+	struct s51xx_pcie *s51xx_pcie = NULL;
+	struct link_device *ld = get_current_link(mc->iod);
+	struct mem_link_device *mld = to_mem_link_device(ld);
+
+	if (ld->sbd_ipc && hrtimer_active(&mld->sbd_print_timer))
+		hrtimer_cancel(&mld->sbd_print_timer);
+
+	mif_info("%s: +++\n", mc->name);
+
+	mc->phone_state = STATE_CRASH_EXIT;
+	mif_disable_irq(&mc->cp_gpio_irq[CP_GPIO_IRQ_CP2AP_CP_ACTIVE]);
+	mif_disable_irq(&mc->cp_gpio_irq[CP_GPIO_IRQ_CP2AP_WAKEUP]);
+
+	if (!cpif_wake_lock_active(mc->ws))
+		cpif_wake_lock_timeout(mc->ws, msecs_to_jiffies(30 * 1000));
+
+	drain_workqueue(mc->wakeup_wq);
+
+	if (mc->phone_state != STATE_OFFLINE) {
+		change_modem_state(mc, STATE_RESET);
+		msleep(STATE_RESET_INTERVAL_MS);
+	}
+	change_modem_state(mc, STATE_OFFLINE);
+
+	pcie_clean_dislink(mc);
+
+	if (mc->s51xx_pdev != NULL)
+		s51xx_pcie = pci_get_drvdata(mc->s51xx_pdev);
+
+	if (s51xx_pcie && s51xx_pcie->link_status == 1) {
+		mif_info("link_status:%d\n", s51xx_pcie->link_status);
+		s51xx_pcie_save_state(mc->s51xx_pdev);
+		pcie_clean_dislink(mc);
+	}
+
+	mif_gpio_set_value(&mc->cp_gpio[CP_GPIO_AP2CP_DUMP_NOTI], 0, 0);
+
+	mif_info("s5100_cp_reset_required:%d\n", mc->s5100_cp_reset_required);
+	if (mc->s5100_cp_reset_required)
+		gpio_power_offon_cp(mc);
+	else
+		gpio_power_wreset_cp(mc);
+
+#if IS_ENABLED(CONFIG_CP_PMIC)
+	if (mc->pmic_dev) {
+		int otp_version = pmic_get_otp(mc->pmic_dev);
+
+		if (otp_version < 0)
+			mif_info("PMIC OTP Version read fail\n");
+		else
+			mif_info("PMIC OTP Version %#x\n", otp_version);
+
+		pmic_warm_reset_sequence(mc->pmic_dev);
+	}
+#endif
+
+	mif_gpio_set_value(&mc->cp_gpio[CP_GPIO_AP2CP_AP_ACTIVE], 1, 0);
+	print_mc_state(mc);
+
+	if (cpif_wake_lock_active(mc->ws)) {
+		mif_info("Release wakelock after modem power reset!\n");
+		cpif_wake_unlock(mc->ws);
+	}
+
+	mif_info("---\n");
+
+	return 0;
+}
+
 static int power_reset_dump_cp(struct modem_ctl *mc, bool silent)
 {
 	struct s51xx_pcie *s51xx_pcie = NULL;
@@ -1211,6 +1374,19 @@ static int power_reset_dump_cp(struct modem_ctl *mc, bool silent)
 		gpio_power_offon_cp(mc);
 	else
 		gpio_power_wreset_cp(mc);
+
+#if IS_ENABLED(CONFIG_CP_PMIC)
+	if (mc->pmic_dev) {
+		int otp_version = pmic_get_otp(mc->pmic_dev);
+
+		if (otp_version < 0)
+			mif_info("PMIC OTP Version read fail\n");
+		else
+			mif_info("PMIC OTP Version %#x\n", otp_version);
+
+		pmic_warm_reset_sequence(mc->pmic_dev);
+	}
+#endif
 
 	mif_gpio_set_value(&mc->cp_gpio[CP_GPIO_AP2CP_AP_ACTIVE], 1, 0);
 	print_mc_state(mc);
@@ -1306,6 +1482,8 @@ static int check_cp_status(struct modem_ctl *mc, unsigned int count, bool check_
 
 	struct link_device *ld = get_current_link(mc->bootd);
 	struct mem_link_device *mld = to_mem_link_device(ld);
+	u32 done_mask = (mc->variant == MODEM_SEC_5400) ?
+			BOOT_STAGE_5400_DONE_MASK : BOOT_STAGE_DONE_MASK;
 	bool check_done = false;
 	int cnt = 0;
 	int val;
@@ -1314,7 +1492,7 @@ static int check_cp_status(struct modem_ctl *mc, unsigned int count, bool check_
 		if (check_msi) {
 			val = (int)ioread32(mld->msi_reg_base +
 				offsetof(struct msi_reg_type, boot_stage));
-			if (val == BOOT_STAGE_DONE_MASK) {
+			if ((u32)val == done_mask) {
 				check_done = true;
 				break;
 			}
@@ -1336,6 +1514,47 @@ static int check_cp_status(struct modem_ctl *mc, unsigned int count, bool check_
 	}
 
 	mif_info("%s == 0x%X (cnt %d)\n", STATUS_NAME(check_msi), val, cnt);
+	if (cnt == 0)
+		msleep(20);
+
+	return 0;
+}
+
+static int check_cp_status_s5400(struct modem_ctl *mc, unsigned int count,
+				 bool check_msi, bool check_bl1)
+{
+	struct link_device *ld = get_current_link(mc->bootd);
+	struct mem_link_device *mld = to_mem_link_device(ld);
+	u32 mask = check_bl1 ? BOOT_STAGE_BL1_DOWNLOAD_DONE_MASK : BOOT_STAGE_5400_DONE_MASK;
+	bool check_done = false;
+	int cnt = 0;
+	u32 val = 0, sub = 0, otp = 0;
+
+	if (!check_msi)
+		return check_cp_status(mc, count, false);
+
+	do {
+		val = ioread32(mld->msi_reg_base + offsetof(struct msi_reg_type, boot_stage));
+		sub = ioread32(mld->msi_reg_base + offsetof(struct msi_reg_type, sub_boot_stage));
+		otp = ioread32(mld->msi_reg_base + offsetof(struct msi_reg_type, otp_version));
+
+		if (val == mask) {
+			check_done = true;
+			break;
+		}
+
+		mif_info_limited("boot_stage: %X sub_boot_stage: %X otp_version: %X (cnt %d)\n",
+				 val, sub, otp, cnt);
+		msleep(20);
+	} while (++cnt < count);
+
+	if (!check_done) {
+		mif_err("ERR! boot_stage == 0x%X (sub 0x%X otp 0x%X cnt %d)\n",
+			val, sub, otp, cnt);
+		return -EFAULT;
+	}
+
+	mif_info("boot_stage == 0x%X (sub 0x%X otp 0x%X cnt %d)\n", val, sub, otp, cnt);
 	if (cnt == 0)
 		msleep(20);
 
@@ -1484,6 +1703,121 @@ status_error:
 		if (cpif_wake_lock_active(mc->ws))
 			cpif_wake_unlock(mc->ws);
 
+		return ret;
+	}
+
+	mif_info("---\n");
+	return 0;
+}
+
+static int start_normal_boot_bl1(struct modem_ctl *mc)
+{
+	struct link_device *ld = get_current_link(mc->bootd);
+	struct mem_link_device *mld = to_mem_link_device(ld);
+	int ret = 0;
+
+	mif_info("+++\n");
+
+	if (init_control_messages(mc))
+		mif_err("Failed to initialize control messages\n");
+
+	if (timer_pending(&mld->crash_ack_timer))
+		timer_delete(&mld->crash_ack_timer);
+	atomic_set(&mld->forced_cp_crash, 0);
+
+	mif_info("Set link mode to LINK_MODE_BOOT.\n");
+
+	if (ld->link_prepare_normal_boot)
+		ld->link_prepare_normal_boot(ld, mc->bootd);
+
+	change_modem_state(mc, STATE_BOOTING);
+
+	mif_info("Disable phone active interrupt.\n");
+	mif_disable_irq(&mc->cp_gpio_irq[CP_GPIO_IRQ_CP2AP_CP_ACTIVE]);
+
+	mif_gpio_set_value(&mc->cp_gpio[CP_GPIO_AP2CP_AP_ACTIVE], 1, 0);
+	mc->phone_state = STATE_BOOTING;
+
+	if (ld->link_start_normal_boot) {
+		mif_info("link_start_normal_boot\n");
+		ld->link_start_normal_boot(ld, mc->iod);
+	}
+
+	ret = modem_ctrl_check_offset_data(mc);
+	if (ret) {
+		mif_err("modem_ctrl_check_offset_data() error:%d\n", ret);
+		return ret;
+	}
+
+	if (mld->attrs & LINK_ATTR_XMIT_BTDLR_PCIE) {
+		ret = register_pcie(ld);
+		if (ret < 0) {
+			mif_err("ERR! no PCIe endpoint for BL1 boot (err %d)\n", ret);
+			goto status_error;
+		}
+		if (mc->s51xx_pdev && mc->pcie_registered)
+			set_cp_rom_boot_img(mld);
+
+		ret = check_cp_status_s5400(mc, 200, true, true);
+		if (ret < 0)
+			goto status_error;
+	} else {
+		ret = check_cp_status(mc, 200, false);
+		if (ret < 0)
+			goto status_error;
+
+		register_pcie(ld);
+	}
+
+status_error:
+	if (ret < 0) {
+		mif_err("ERR! check_cp_status fail (err %d)\n", ret);
+		if (mld->attrs & LINK_ATTR_XMIT_BTDLR_PCIE)
+			debug_cp_rom_boot_img(mld);
+		if (cpif_wake_lock_active(mc->ws))
+			cpif_wake_unlock(mc->ws);
+		return ret;
+	}
+
+	mif_info("---\n");
+	return 0;
+}
+
+static int start_normal_boot_bootloader(struct modem_ctl *mc)
+{
+	struct link_device *ld = get_current_link(mc->bootd);
+	struct mem_link_device *mld = to_mem_link_device(ld);
+	int ret = 0;
+
+	mif_info("+++\n");
+
+	if (mld->attrs & LINK_ATTR_XMIT_BTDLR_PCIE) {
+		if (mc->s51xx_pdev && mc->pcie_registered)
+			set_cp_rom_boot_img(mld);
+
+		ret = check_cp_status_s5400(mc, 200, true, false);
+		if (ret < 0)
+			goto status_error;
+
+		s5100_poweroff_pcie(mc, false);
+
+		ret = check_cp_status(mc, 200, false);
+		if (ret < 0)
+			goto status_error;
+
+		s5100_poweron_pcie(mc, false);
+	} else {
+		ret = -EINVAL;
+		goto status_error;
+	}
+
+status_error:
+	if (ret < 0) {
+		mif_err("ERR! check_cp_status fail (err %d)\n", ret);
+		if (mld->attrs & LINK_ATTR_XMIT_BTDLR_PCIE)
+			debug_cp_rom_boot_img(mld);
+		if (cpif_wake_lock_active(mc->ws))
+			cpif_wake_unlock(mc->ws);
 		return ret;
 	}
 
@@ -1721,6 +2055,146 @@ static int start_dump_boot(struct modem_ctl *mc)
 			goto status_error;
 
 		register_pcie(ld);
+	}
+
+status_error:
+	if (err < 0) {
+		mif_err("ERR! check_cp_status fail (err %d)\n", err);
+		if (mld->attrs & LINK_ATTR_XMIT_BTDLR_PCIE)
+			debug_cp_rom_boot_img(mld);
+		return err;
+	}
+
+	mif_err("---\n");
+	return err;
+}
+
+static int start_dump_boot_bl1(struct modem_ctl *mc)
+{
+	struct link_device *ld = get_current_link(mc->bootd);
+	struct mem_link_device *mld = to_mem_link_device(ld);
+	int err = 0;
+
+	mif_err("+++\n");
+
+	mc->phone_state = STATE_CRASH_EXIT;
+
+	if (!ld->link_start_dump_boot) {
+		mif_err("%s: link_start_dump_boot is null\n", ld->name);
+		return -EFAULT;
+	}
+
+	err = ld->link_start_dump_boot(ld, mc->bootd);
+	if (err)
+		return err;
+
+	mif_gpio_set_value(&mc->cp_gpio[CP_GPIO_AP2CP_AP_ACTIVE], 1, 0);
+	mif_disable_irq(&mc->cp_gpio_irq[CP_GPIO_IRQ_CP2AP_WAKEUP]);
+
+	if (mld->attrs & LINK_ATTR_XMIT_BTDLR_PCIE) {
+		err = register_pcie(ld);
+		if (err < 0) {
+			mif_err("ERR! no PCIe endpoint for BL1 dump (err %d)\n", err);
+			goto status_error;
+		}
+		if (mc->s51xx_pdev && mc->pcie_registered)
+			set_cp_rom_boot_img(mld);
+
+		err = check_cp_status_s5400(mc, 200, true, true);
+		if (err < 0)
+			goto status_error;
+	} else {
+		err = check_cp_status(mc, 200, false);
+		if (err < 0)
+			goto status_error;
+
+		register_pcie(ld);
+	}
+
+status_error:
+	if (err < 0) {
+		mif_err("ERR! check_cp_status fail (err %d)\n", err);
+		if (mld->attrs & LINK_ATTR_XMIT_BTDLR_PCIE)
+			debug_cp_rom_boot_img(mld);
+		return err;
+	}
+
+	mif_err("---\n");
+	return err;
+}
+
+static int start_dump_boot_bootloader(struct modem_ctl *mc)
+{
+	struct link_device *ld = get_current_link(mc->bootd);
+	struct mem_link_device *mld = to_mem_link_device(ld);
+	int err = 0;
+
+	mif_err("+++\n");
+
+	if (mld->attrs & LINK_ATTR_XMIT_BTDLR_PCIE) {
+		if (mc->s51xx_pdev && mc->pcie_registered)
+			set_cp_rom_boot_img(mld);
+
+		err = check_cp_status_s5400(mc, 200, true, false);
+		if (err < 0)
+			goto status_error;
+
+		s5100_poweroff_pcie(mc, false);
+
+		err = check_cp_status(mc, 200, false);
+		if (err < 0)
+			goto status_error;
+
+		s5100_poweron_pcie(mc, false);
+	} else {
+		err = -EINVAL;
+		goto status_error;
+	}
+
+status_error:
+	if (err < 0) {
+		mif_err("ERR! check_cp_status fail (err %d)\n", err);
+		if (mld->attrs & LINK_ATTR_XMIT_BTDLR_PCIE)
+			debug_cp_rom_boot_img(mld);
+		return err;
+	}
+
+	mif_err("---\n");
+	return err;
+}
+
+static int start_dump_boot_partial(struct modem_ctl *mc)
+{
+	struct link_device *ld = get_current_link(mc->bootd);
+	struct mem_link_device *mld = to_mem_link_device(ld);
+	int err = 0;
+
+	mif_err("+++\n");
+
+	mc->phone_state = STATE_CRASH_EXIT;
+
+	if (!ld->link_start_dump_boot) {
+		mif_err("%s: link_start_dump_boot is null\n", ld->name);
+		return -EFAULT;
+	}
+
+	err = ld->link_start_dump_boot(ld, mc->bootd);
+	if (err)
+		return err;
+
+	mif_gpio_set_value(&mc->cp_gpio[CP_GPIO_AP2CP_AP_ACTIVE], 1, 0);
+	mif_disable_irq(&mc->cp_gpio_irq[CP_GPIO_IRQ_CP2AP_WAKEUP]);
+
+	if (mld->attrs & LINK_ATTR_XMIT_BTDLR_PCIE) {
+		err = check_cp_status(mc, 200, false);
+		if (err < 0)
+			goto status_error;
+
+		s5100_poweron_pcie(mc, false);
+	} else {
+		mif_err("ERR! LINK_ATTR_XMIT_BTDLR_PCIE is not set\n");
+		err = -EFAULT;
+		goto status_error;
 	}
 
 status_error:
@@ -2125,13 +2599,20 @@ static void s5100_get_ops(struct modem_ctl *mc)
 	mc->ops.power_off = power_off_cp;
 	mc->ops.power_shutdown = power_shutdown_cp;
 	mc->ops.power_reset = power_reset_cp;
+	mc->ops.power_reset_partial = power_reset_partial_cp;
+	mc->ops.power_reset_warm = power_reset_warm_cp;
 	mc->ops.power_reset_dump = power_reset_dump_cp;
 	mc->ops.silent_reset = silent_reset_cp;
 
 	mc->ops.start_normal_boot = start_normal_boot;
+	mc->ops.start_normal_boot_bl1 = start_normal_boot_bl1;
+	mc->ops.start_normal_boot_bootloader = start_normal_boot_bootloader;
 	mc->ops.complete_normal_boot = complete_normal_boot;
 
 	mc->ops.start_dump_boot = start_dump_boot;
+	mc->ops.start_dump_boot_bl1 = start_dump_boot_bl1;
+	mc->ops.start_dump_boot_bootloader = start_dump_boot_bootloader;
+	mc->ops.start_dump_boot_partial = start_dump_boot_partial;
 	mc->ops.trigger_cp_crash = trigger_cp_crash;
 
 	mc->ops.suspend = suspend_cp;
@@ -2140,10 +2621,10 @@ static void s5100_get_ops(struct modem_ctl *mc)
 
 /*
  * The modem's lines: in Google's device tree they are in this node; on
- * gs201 boards here they are in the modem node under the PCIe link
- * ("samsung,s5300-modem"), which the link driver uses while CPIF is not
- * running and which an overlay disables for it when CPIF runs. That node
- * is used whatever its status; this node's own lines win.
+ * gs201/zumapro boards here they are in the modem node under the PCIe link
+ * ("samsung,s5300-modem" or "samsung,s5400-modem"), which the link driver
+ * uses while CPIF is not running and which an overlay disables for it when
+ * CPIF runs. That node is used whatever its status; this node's own lines win.
  */
 static struct device_node *cp_lines_node(struct device_node *np)
 {
@@ -2152,6 +2633,8 @@ static struct device_node *cp_lines_node(struct device_node *np)
 	if (of_property_present(np, "ap2cp-wakeup-gpios"))
 		return of_node_get(np);
 	modem = of_find_compatible_node(NULL, NULL, "samsung,s5300-modem");
+	if (!modem)
+		modem = of_find_compatible_node(NULL, NULL, "samsung,s5400-modem");
 	return modem ?: of_node_get(np);
 }
 
@@ -2176,6 +2659,8 @@ static int s5100_get_pdata(struct modem_ctl *mc, struct modem_data *pdata)
 	mc->cp_gpio[CP_GPIO_CP2AP_PS_HOLD].label = "CP2AP_PS_HOLD";
 	mc->cp_gpio[CP_GPIO_CP2AP_WAKEUP].label = "CP2AP_WAKEUP";
 	mc->cp_gpio[CP_GPIO_CP2AP_CP_ACTIVE].label = "CP2AP_CP_ACTIVE";
+	if (mc->variant == MODEM_SEC_5400)
+		mc->cp_gpio[CP_GPIO_AP2CP_PARTIAL_RST_N].label = "AP2CP_PARTIAL_RST_N";
 
 	/* node name */
 	mc->cp_gpio[CP_GPIO_AP2CP_CP_PWR].node_name = "ap2cp-cp-pwr-on";
@@ -2191,6 +2676,8 @@ static int s5100_get_pdata(struct modem_ctl *mc, struct modem_data *pdata)
 	mc->cp_gpio[CP_GPIO_CP2AP_PS_HOLD].node_name = "cp2ap-ps-hold";
 	mc->cp_gpio[CP_GPIO_CP2AP_WAKEUP].node_name = "cp2ap-wakeup";
 	mc->cp_gpio[CP_GPIO_CP2AP_CP_ACTIVE].node_name = "cp2ap-phone-active";
+	if (mc->variant == MODEM_SEC_5400)
+		mc->cp_gpio[CP_GPIO_AP2CP_PARTIAL_RST_N].node_name = "ap2cp-partial-rst";
 
 	/* irq */
 	mc->cp_gpio[CP_GPIO_CP2AP_WAKEUP].irq_type = CP_GPIO_IRQ_CP2AP_WAKEUP;
@@ -2246,6 +2733,8 @@ static int s5100_get_pdata(struct modem_ctl *mc, struct modem_data *pdata)
 
 	/* validate */
 	for (i = 0; i < CP_GPIO_MAX; i++) {
+		if (i == CP_GPIO_AP2CP_PARTIAL_RST_N && mc->variant != MODEM_SEC_5400)
+			continue;
 		if (!mc->cp_gpio[i].valid) {
 			mif_err("Missing some of GPIOs\n");
 			return -EINVAL;

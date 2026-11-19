@@ -45,6 +45,8 @@ static struct device_node *cp_rmem_node(struct device_node *np)
 	if (of_property_present(np, "memory-region"))
 		return of_node_get(np);
 	modem = of_find_compatible_node(NULL, NULL, "samsung,s5300-modem");
+	if (!modem)
+		modem = of_find_compatible_node(NULL, NULL, "samsung,s5400-modem");
 	return modem ?: of_node_get(np);
 }
 
