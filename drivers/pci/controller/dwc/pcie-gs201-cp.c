@@ -182,7 +182,7 @@ MODULE_PARM_DESC(watch_lines, "Log every edge on the modem's cp2ap lines, with i
 #define CP_ATU_TYPE_CFG0		0x4
 #define CP_ATU_ENABLE			BIT(31)
 #define CP_ATU_BUS(x)			(((x) & 0xff) << 24)
-#define CP_ATU_MEM_SIZE			SZ_2M	/* Google's limit */
+#define CP_ATU_MEM_SIZE			SZ_8M	/* covers 4x1M BAR2-5 + BAR0 */
 
 #define CP_PERST_DELAY_US		18000	/* modem: 18-20 ms, Wi-Fi 20 */
 #define CP_LINK_POLL_US			10
@@ -268,6 +268,7 @@ struct gs201_pcie_cp {
 	struct pinctrl_state *pins_active;
 	bool has_lines;			/* "modem" child available: we own the lines */
 	struct gpio_desc *out[CP_NUM_OUTPUTS];
+	struct gpio_desc *partial_rst;
 	struct gpio_desc *in[CP_NUM_INPUTS];
 	struct gs201_pcie_cp_watch {
 		struct gs201_pcie_cp *cp;
@@ -308,6 +309,7 @@ struct gs201_pcie_cp {
 	struct work_struct event_work;
 	struct pci_dev *ep;		/* the modem, once the bus is scanned */
 	struct pci_saved_state *ep_state;	/* its config after the scan */
+	u8 ep_msi_cap;			/* cached EP MSI capability offset */
 	u32 root_win[CP_ROOT_WIN_REGS];	/* root port windows after the scan */
 	bool root_win_saved;
 	const struct gs201_pcie_cp_data *data;
@@ -382,6 +384,8 @@ static void cp_power_on(struct gs201_pcie_cp *cp)
 {
 	cp_line(cp, CP_PDA_ACTIVE, 1, 0);
 	cp_line(cp, CP_DUMP_NOTI, 0, 0);
+	if (cp->partial_rst)
+		gpiod_direction_output_raw(cp->partial_rst, 1);
 	cp_power_off(cp, 0);
 	cp_line(cp, CP_PDA_ACTIVE, 1, 0);
 	dev_info(cp->dev, "modem power-on sequence\n");
@@ -550,6 +554,26 @@ static int cp_cfg_read(struct pci_bus *bus, unsigned int devfn, int where,
 	if (xfer)
 		cp_elbi_write(cp, CP_ELBI_APP_XFER_PENDING, 1);
 	ret = pci_generic_config_read(bus, devfn, where, size, val);
+	if (xfer && ret == PCIBIOS_SUCCESSFUL && !pci_is_root_bus(bus) &&
+	    devfn == 0 && !cp->ep_msi_cap && where >= 0x40) {
+		u32 pos = 0, hdr = 0;
+		int ttl;
+
+		if (pci_generic_config_read(bus, devfn, PCI_CAPABILITY_LIST,
+					    1, &pos) == PCIBIOS_SUCCESSFUL) {
+			pos &= ~3U;
+			for (ttl = 0; pos >= 0x40 && ttl < 16; ttl++) {
+				if (pci_generic_config_read(bus, devfn, pos, 2,
+							    &hdr) != PCIBIOS_SUCCESSFUL)
+					break;
+				if ((hdr & 0xff) == PCI_CAP_ID_MSI) {
+					cp->ep_msi_cap = pos;
+					break;
+				}
+				pos = (hdr >> 8) & ~3U;
+			}
+		}
+	}
 	if (xfer)
 		cp_elbi_write(cp, CP_ELBI_APP_XFER_PENDING, 0);
 	raw_spin_unlock_irqrestore(&cp->cfg_lock, flags);
@@ -562,6 +586,20 @@ static int cp_cfg_read(struct pci_bus *bus, unsigned int devfn, int where,
 	if (ret == PCIBIOS_SUCCESSFUL && !pci_is_root_bus(bus) &&
 	    where == PCI_CLASS_REVISION && size == 4 && !(*val >> 8))
 		*val |= PCI_CLASS_OTHERS << 24;
+
+	/*
+	 * Samsung modem EPs (e.g. S5400) advertise 1 MSI vector in MMC even
+	 * though cpif requests 4 (Google's pcie-exynos-rc fakes 16).
+	 */
+	if (ret == PCIBIOS_SUCCESSFUL && !pci_is_root_bus(bus) &&
+	    devfn == 0 && cp->ep_msi_cap) {
+		if (where == cp->ep_msi_cap + PCI_MSI_FLAGS && size == 2 &&
+		    !(*val & PCI_MSI_FLAGS_QMASK))
+			*val |= 0x4 << 1;
+		else if (where == cp->ep_msi_cap && size == 4 &&
+			 !(*val & (PCI_MSI_FLAGS_QMASK << 16)))
+			*val |= (0x4 << 1) << 16;
+	}
 
 	return ret;
 }
@@ -1193,11 +1231,13 @@ static int cp_zuma_link_prepare(struct gs201_pcie_cp *cp, unsigned int speed)
 
 	if (cp->num_lanes == 2) {
 		val = dw_pcie_readl_dbi(pci, PCIE_PORT_LINK_CONTROL);
-		val = (val & ~PORT_LINK_MODE_MASK) | PORT_LINK_MODE_2_LANES;
+		val &= ~PORT_LINK_MODE_MASK;
+		val |= speed == 1 ? PORT_LINK_MODE_1_LANES : PORT_LINK_MODE_2_LANES;
 		dw_pcie_writel_dbi(pci, PCIE_PORT_LINK_CONTROL, val);
 		val = dw_pcie_readl_dbi(pci, PCIE_LINK_WIDTH_SPEED_CONTROL);
-		val = (val & ~PORT_LOGIC_LINK_WIDTH_MASK) |
-		      PORT_LOGIC_LINK_WIDTH_2_LANES;
+		val &= ~PORT_LOGIC_LINK_WIDTH_MASK;
+		val |= speed == 1 ? PORT_LOGIC_LINK_WIDTH_1_LANES :
+				    PORT_LOGIC_LINK_WIDTH_2_LANES;
 		dw_pcie_writel_dbi(pci, PCIE_LINK_WIDTH_SPEED_CONTROL, val);
 	}
 
@@ -1383,8 +1423,8 @@ static int cp_host_atu(struct gs201_pcie_cp *cp)
 			   upper_32_bits(pci_addr));
 	dw_pcie_writel_dbi(pci, CP_ATU_OB(1, CP_ATU_CR2), CP_ATU_ENABLE);
 
-	dev_info(cp->dev, "iATU: config %pa to bus 1, memory %#llx to PCI %#llx (2 MiB)\n",
-		 &cp->cfg_phys, cpu, pci_addr);
+	dev_info(cp->dev, "iATU: config %pa to bus 1, memory %#llx to PCI %#llx (%u MiB)\n",
+		 &cp->cfg_phys, cpu, pci_addr, CP_ATU_MEM_SIZE >> 20);
 	cp->atu_done = true;
 	cp_cfg_allow(cp, true, true);
 
@@ -1476,6 +1516,7 @@ static void cp_ep_forget(struct gs201_pcie_cp *cp)
 	cp->ep_state = NULL;
 	pci_dev_put(cp->ep);
 	cp->ep = NULL;
+	cp->ep_msi_cap = 0;
 }
 
 /* exynos_pcie_rc_send_pme_turn_off(): ask the endpoint into L2/L3 Ready */
@@ -1977,6 +2018,9 @@ static int cp_status_show(struct seq_file *s, void *unused)
 	for (i = 0; cp->has_lines && i < CP_NUM_OUTPUTS; i++)
 		seq_printf(s, "%-20s %d\n", cp_output_names[i],
 			   gpiod_get_raw_value_cansleep(cp->out[i]));
+	if (cp->has_lines && cp->partial_rst)
+		seq_printf(s, "%-20s %d\n", "ap2cp-partial-rst",
+			   gpiod_get_raw_value_cansleep(cp->partial_rst));
 	for (i = 0; cp->has_lines && i < CP_NUM_INPUTS; i++)
 		seq_printf(s, "%-20s %d\n", cp_input_names[i],
 			   gpiod_get_raw_value_cansleep(cp->in[i]));
@@ -2103,6 +2147,14 @@ static int cp_get_lines(struct gs201_pcie_cp *cp)
 			ret = PTR_ERR(cp->in[i]);
 			goto err_node;
 		}
+	}
+	cp->partial_rst = devm_fwnode_gpiod_get_optional(dev, modem,
+							 "ap2cp-partial-rst",
+							 GPIOD_ASIS,
+							 "ap2cp-partial-rst");
+	if (IS_ERR(cp->partial_rst)) {
+		ret = PTR_ERR(cp->partial_rst);
+		goto err_node;
 	}
 	fwnode_handle_put(modem);
 	cp->has_lines = true;
