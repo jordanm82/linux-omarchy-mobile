@@ -105,4 +105,11 @@ config SHM_IPC
 	  buffers) for the modem interface driver, from a
 	  "samsung,exynos-cp-shmem" device tree node.
 
+config CP_PMIC
+	tristate "Google CP PMIC SPMI helper driver for S5400"
+	depends on EXYNOS_MODEM_IF && SPMI && REGMAP_SPMI
+	help
+	  Driver for the S5400 CP PMIC on the bit-bang SPMI bus, providing OTP
+	  version reads and warm-reset sequences used during S5400 resets.
+
 endif

@@ -267,6 +267,7 @@ static void s51xx_pcie_release_bars(struct pci_dev *pdev)
 void s51xx_pcie_restore_state(struct pci_dev *pdev, bool boot_on)
 {
 	struct s51xx_pcie *s51xx_pcie = pci_get_drvdata(pdev);
+	struct modem_ctl *mc = container_of(pdev->driver, struct modem_ctl, pci_driver);
 	int ret;
 	u32 val;
 
@@ -312,17 +313,19 @@ void s51xx_pcie_restore_state(struct pci_dev *pdev, bool boot_on)
 		s51xx_pcie_l1ss_ctrl(1, s51xx_pcie->pcie_channel_num);
 	}
 
-	/* BAR0 value correction  */
-	pci_read_config_dword(pdev, PCI_BASE_ADDRESS_0, &val);
-	dev_dbg(&pdev->dev, "restored:PCI_BASE_ADDRESS_0 = %#x\n", val);
-	if ((val & PCI_BASE_ADDRESS_MEM_MASK) != s51xx_pcie->dbaddr_changed_base) {
-		pci_write_config_dword(pdev, PCI_BASE_ADDRESS_0,
-					s51xx_pcie->dbaddr_changed_base);
-		pci_write_config_dword(pdev, PCI_BASE_ADDRESS_1, 0x0);
-		mif_info("write BAR0 value: %#x\n", s51xx_pcie->dbaddr_changed_base);
-		s51xx_pcie_chk_ep_conf(pdev);
+	if (mc->variant != MODEM_SEC_5400) {
+		/* BAR0 value correction  */
+		pci_read_config_dword(pdev, PCI_BASE_ADDRESS_0, &val);
+		dev_dbg(&pdev->dev, "restored:PCI_BASE_ADDRESS_0 = %#x\n", val);
+		if ((val & PCI_BASE_ADDRESS_MEM_MASK) != s51xx_pcie->dbaddr_changed_base) {
+			pci_write_config_dword(pdev, PCI_BASE_ADDRESS_0,
+						s51xx_pcie->dbaddr_changed_base);
+			pci_write_config_dword(pdev, PCI_BASE_ADDRESS_1, 0x0);
+			mif_info("write BAR0 value: %#x\n", s51xx_pcie->dbaddr_changed_base);
+			s51xx_pcie_chk_ep_conf(pdev);
+		}
+		s51xx_pcie_fold_bars(pdev, s51xx_pcie->dbaddr_changed_base);
 	}
-	s51xx_pcie_fold_bars(pdev, s51xx_pcie->dbaddr_changed_base);
 
 	/* Enable L1.2 after PCIe power on */
 	s51xx_pcie_l1ss_ctrl(1, s51xx_pcie->pcie_channel_num);
@@ -481,10 +484,12 @@ static int s51xx_pcie_probe(struct pci_dev *pdev, const struct pci_device_id *en
 		 bar0, (unsigned long long)bar0_bus.start, val,
 		 s51xx_pcie->dbaddr_offset, db_addr);
 
-	s51xx_pcie_release_bars(pdev);
-	s51xx_pcie_fold_bars(pdev, s51xx_pcie->dbaddr_changed_base);
-	dev_info(dev, "BARs 2-5 on BAR0's bus address %#x, as stock\n",
-		 s51xx_pcie->dbaddr_changed_base);
+	if (mc->variant != MODEM_SEC_5400) {
+		s51xx_pcie_release_bars(pdev);
+		s51xx_pcie_fold_bars(pdev, s51xx_pcie->dbaddr_changed_base);
+		dev_info(dev, "BARs 2-5 on BAR0's bus address %#x, as stock\n",
+			 s51xx_pcie->dbaddr_changed_base);
+	}
 
 	mif_info("Set Doorbell register address.\n");
 	s51xx_pcie->doorbell_addr = devm_ioremap(&pdev->dev,
@@ -592,11 +597,13 @@ static void s51xx_pcie_remove(struct pci_dev *pdev)
 }
 
 /*
- * The S5300 only (144d:a5a5): stock matches any Samsung function, which
- * here includes the link's own root port (144d:ecec).
+ * S5300 and S5400 EP IDs (144d:a5a5 observed on both at ROM boot): stock
+ * matches any Samsung function, which here includes the root port
+ * (144d:ecec), so list the modem endpoints explicitly.
  */
 static struct pci_device_id s51xx_pci_id_tbl[] = {
 	{ PCI_DEVICE(PCI_VENDOR_ID_SAMSUNG, 0xa5a5) },
+	{ PCI_DEVICE(PCI_VENDOR_ID_SAMSUNG, 0x5400) },
 	{ }
 };
 
