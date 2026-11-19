@@ -91,6 +91,17 @@
 	};
 
 	/*
+	 * The handshake lines of the Kepler GNSS core in the S5400 modem
+	 * (its SPI device is on spi21): the core's request to the host,
+	 * which is also the host's interrupt, and the host's request to it.
+	 */
+	gnss {
+		compatible = "samsung,exynos-gnss";
+		gnss2ap-spi-gpios = <&gpa5 4 GPIO_ACTIVE_HIGH>;
+		ap2gnss-spi-gpios = <&gpp2 3 GPIO_ACTIVE_HIGH>;
+	};
+
+	/*
 	 * The GPU's levels: the shader rates of caiman's GPU DVFS table up to
 	 * 890 MHz, each with its paired L2 rate through the ACPM "gpu" clock;
 	 * gpu-thermal in zumapro.dtsi throttles them from 85 C. 940 MHz stays
@@ -356,6 +367,33 @@
 				regulator-max-microvolt = <1900000>;
 				regulator-always-on;
 			};
+		};
+	};
+
+	/*
+	 * Bit-banged SPMI bus to the S5910 clock buffer and S5400 CP PMIC,
+	 * matching the stock caiman DT.
+	 */
+	s5910_bb {
+		compatible = "google,bitbang-spmi-controller";
+		#address-cells = <2>;
+		#size-cells = <0>;
+		clk-gpios = <&gpa3 2 GPIO_ACTIVE_HIGH>;
+		dat-gpios = <&gpa3 3 GPIO_ACTIVE_HIGH>;
+		delay_us = <10>;
+
+		s5910_pmic: s5910@5 {
+			compatible = "google,s5910-spmi";
+			reg = <0x5 0>;
+			s5910,on_seq = <0x00 0x211 0x47 0x00 0x236 0x0e 0x00 0x215 0x7f 0x00 0x20e 0x00>;
+			s5910,seq = <0x00 0x215 0x0f 0x3e8 0x20e 0x04 0x00 0x240 0x10>;
+		};
+
+		cp_pmic: pmic@0 {
+			compatible = "google,cp-pmic-spmi";
+			reg = <0x0 0>;
+			pmic-otp-reg = <0x30e>;
+			warm_reset_seq = <0x675 0xa1 0x00 0x67d 0xbe 0x00>;
 		};
 	};
 };
@@ -1001,6 +1039,8 @@
 };
 
 &pinctrl_far_alive {
+	pinctrl-0 = <&cp2ap_float>, <&cp2ap_wakeup_up>;
+	pinctrl-names = "default";
 	status = "okay";
 
 	amp_bottom_irq: amp-bottom-irq-pins {
@@ -1020,6 +1060,21 @@
 		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
 		samsung,pin-pud = <EXYNOS_PIN_PULL_DOWN>;
 	};
+
+	/*
+	 * The modem's PS_HOLD and PHONE_ACTIVE float, as stock leaves them.
+	 * The bootloader leaves the bank pulled down, which hides both lines
+	 * until the modem drives them high.
+	 */
+	cp2ap_float: cp2ap-float-pins {
+		samsung,pins = "gpa5-0", "gpa5-2";
+		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
+	};
+
+	cp2ap_wakeup_up: cp2ap-wakeup-up-pins {
+		samsung,pins = "gpa5-1";
+		samsung,pin-pud = <EXYNOS_PIN_PULL_UP>;
+	};
 };
 
 &pinctrl_hsi1 {
@@ -1038,6 +1093,38 @@
 		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
 		samsung,pin-drv = <0>;
 	};
+};
+
+/*
+ * The Samsung S5400 modem on pcie_0, with its control lines and shared
+ * memory regions from stock caiman's cpif/cp_shmem nodes. The link driver
+ * (pcie-gs201-cp) drives the lines while the modem node is enabled; an
+ * overlay disables it and adds cpif/cp-shmem when CPIF owns the modem.
+ */
+&pcie_0 {
+	memory-region = <&cp_msi_rmem>;
+	status = "okay";
+
+	modem {
+		compatible = "samsung,s5400-modem";
+		memory-region = <&cp_rmem>, <&cp_msi_rmem>, <&cp_rmem_1>;
+		ap2cp-pda-active-gpios = <&gpp16 2 GPIO_ACTIVE_HIGH>;
+		ap2cp-cp-pwr-on-gpios = <&gpp12 2 GPIO_ACTIVE_HIGH>;
+		ap2cp-nreset-gpios = <&gpp12 3 GPIO_ACTIVE_HIGH>;
+		ap2cp-cp-wrst-gpios = <&gpp16 3 GPIO_ACTIVE_HIGH>;
+		ap2cp-pm-wrst-gpios = <&gpp8 3 GPIO_ACTIVE_HIGH>;
+		ap2cp-wakeup-gpios = <&gpp16 0 GPIO_ACTIVE_HIGH>;
+		ap2cp-dump-noti-gpios = <&gpp16 1 GPIO_ACTIVE_HIGH>;
+		ap2cp-partial-rst-gpios = <&gpp21 6 GPIO_ACTIVE_HIGH>;
+		cp2ap-cp-wrst-gpios = <&gpa7 3 GPIO_ACTIVE_HIGH>;
+		cp2ap-ps-hold-gpios = <&gpa5 0 GPIO_ACTIVE_HIGH>;
+		cp2ap-wakeup-gpios = <&gpa5 1 GPIO_ACTIVE_HIGH>;
+		cp2ap-phone-active-gpios = <&gpa5 2 GPIO_ACTIVE_HIGH>;
+	};
+};
+
+&pcie_0_phy {
+	status = "okay";
 };
 
 &pcie_1 {
@@ -1323,6 +1410,21 @@
 	};
 };
 
+/* The Kepler GNSS core's SPI data link on USI3 of HSI0 (3.125 MHz). */
+&spi21 {
+	status = "okay";
+
+	gnss@0 {
+		compatible = "samsung,gnss-spi";
+		reg = <0>;
+		spi-max-frequency = <3125000>;
+
+		controller-data {
+			samsung,spi-feedback-delay = <0>;
+		};
+	};
+};
+
 &sysreg_apm {
 	status = "okay";
 };
@@ -1438,6 +1540,10 @@
 &usi2_hsi0 {
 	pinctrl-names = "default";
 	pinctrl-0 = <&touch_reset_held>;
+	status = "okay";
+};
+
+&usi3_hsi0 {
 	status = "okay";
 };
 
