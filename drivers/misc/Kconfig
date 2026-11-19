@@ -612,4 +612,12 @@ source "drivers/misc/amd-sbi/Kconfig"
 source "drivers/misc/rp1/Kconfig"
 source "drivers/misc/issei/Kconfig"
 source "drivers/misc/bcm4775x/Kconfig"
+
+config S5910
+	tristate "Samsung S5910 SPMI clock buffer"
+	depends on SPMI && REGMAP_SPMI
+	help
+	  Driver for the Samsung S5910 clock buffer connected over SPMI,
+	  providing turn-on and shutdown sequences for the S5400 modem
+	  clock buffer on Pixel 9 / 9 Pro boards.
 endmenu
