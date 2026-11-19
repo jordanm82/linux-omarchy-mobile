@@ -54,4 +54,12 @@ config SPMI_MTK_PMIF
 	  This is required for communicating with Mediatek PMICs and
 	  other devices that have the SPMI interface.
 
+config SPMI_BIT_BANG
+	tristate "Google bit-bang SPMI controller"
+	depends on GPIOLIB || COMPILE_TEST
+	help
+	  Bit-banged two-wire SPMI controller over GPIO pins, used on Tensor G4
+	  boards (such as Pixel 9 Pro) to reach the S5910 clock buffer and
+	  S5400 CP PMIC.
+
 endif
