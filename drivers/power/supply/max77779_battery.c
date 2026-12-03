@@ -871,12 +871,21 @@ static const enum power_supply_property max77779_properties[] = {
 	POWER_SUPPLY_PROP_CYCLE_COUNT,
 };
 
+static void max77779_external_power_changed(struct power_supply *supply)
+{
+	struct max77779_battery *battery = power_supply_get_drvdata(supply);
+
+	mod_delayed_work(system_freezable_wq, &battery->poll,
+			 msecs_to_jiffies(250));
+}
+
 static const struct power_supply_desc max77779_supply = {
 	.name = "max77779-battery",
 	.type = POWER_SUPPLY_TYPE_BATTERY,
 	.properties = max77779_properties,
 	.num_properties = ARRAY_SIZE(max77779_properties),
 	.get_property = max77779_get_property,
+	.external_power_changed = max77779_external_power_changed,
 };
 
 static void max77779_poll(struct work_struct *work)
@@ -954,15 +963,15 @@ static int max77779_probe(struct i2c_client *client)
 		return dev_err_probe(dev, ret, "Firmware model is not ready\n");
 	if (raw & MAX77779_POR)
 		dev_warn(dev, "Power-on reset, no model reloaded: state of charge from the gauge's defaults\n");
+	INIT_DELAYED_WORK(&battery->poll, max77779_poll);
+	ret = devm_add_action_or_reset(dev, max77779_cancel_poll, battery);
+	if (ret)
+		return ret;
 	config.drv_data = battery;
 	config.fwnode = dev_fwnode(dev);
 	battery->supply = devm_power_supply_register(dev, &max77779_supply, &config);
 	if (IS_ERR(battery->supply))
 		return PTR_ERR(battery->supply);
-	INIT_DELAYED_WORK(&battery->poll, max77779_poll);
-	ret = devm_add_action_or_reset(dev, max77779_cancel_poll, battery);
-	if (ret)
-		return ret;
 	queue_delayed_work(system_freezable_wq, &battery->poll, 30 * HZ);
 	dev_info(dev, "Fuel gauge; firmware %u.%u; device tree battery model %s; temperature %s\n",
 		 battery->fw_rev, battery->fw_sub_rev, battery->model ? "present" : "absent",
