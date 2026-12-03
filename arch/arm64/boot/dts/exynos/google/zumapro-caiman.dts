@@ -880,11 +880,28 @@
 		};
 	};
 
+	/*
+	 * ATL 4.50 V cell characterization model (max77779,atl-1k-4500mv,
+	 * batt-id 17 / 0x11 in pack EEPROM byte 0x17, model version 7,
+	 * DesignCap 0x0780 = 4800 mAh at 2 mOhm) from Google's
+	 * zuma-tokay-battery-data.dtsi, loaded only after a gauge POR.
+	 */
 	fuel_gauge: fuel-gauge@36 {
 		compatible = "maxim,max77779-fg";
 		reg = <0x36>;
 		shunt-resistor-micro-ohms = <2000>;
 		power-supplies = <&charger>;
+		maxim,fg-model = /bits/ 16 <
+			0x9810 0xad30 0xb770 0xb8a0 0xba30 0xbde0 0xbf00 0xc030
+			0xc1b0 0xc4d0 0xc7f0 0xcc70 0xcf80 0xd390 0xd6c0 0xdf10
+			0x0060 0x0150 0x1640 0x0b40 0x0a50 0x2930 0x1290 0x0f80
+			0x07d0 0x07b0 0x07f0 0x05b0 0x06e0 0x0790 0x05b0 0x05b0
+		>;
+		maxim,fg-params = /bits/ 16 <
+			0xc1b0 0x083b 0x660e 0x4207 0x0081 0x5f00 0x0780 0x0780
+			0x0c80 0x0780 0xa55a 0x3584 0x1e06 0x0804 0x0685 0x0600
+			0x2103 0x0247 0x3870 0x0400 0xc8ff 0xcea4
+		>;
 	};
 
 	charger: charger@69 {
@@ -931,6 +948,27 @@
 		interrupt-parent = <&gpa7>;
 		interrupts = <5 IRQ_TYPE_LEVEL_HIGH>;
 		enable-gpios = <&gph1 6 GPIO_ACTIVE_HIGH>;
+	};
+};
+
+/*
+ * USI10 / hsi2c10: battery pack EEPROM (read-only AT24C08 at 0x50; byte 0x17
+ * holds Google's batt-id-kohm selecting the exact MAX77779 fuel-gauge model).
+ */
+&usi10 {
+	status = "okay";
+};
+
+&hsi2c10 {
+	clock-frequency = <100000>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&hsi2c10_bus>;
+	status = "okay";
+
+	battery_eeprom: eeprom@50 {
+		compatible = "atmel,24c08";
+		reg = <0x50>;
+		read-only;
 	};
 };
 
@@ -1328,6 +1366,13 @@
 
 	hsi2c9_bus: hsi2c9-bus-pins {
 		samsung,pins = "gpp19-4", "gpp19-5";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_2>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
+		samsung,pin-drv = <0>;
+	};
+
+	hsi2c10_bus: hsi2c10-bus-pins {
+		samsung,pins = "gpp20-0", "gpp20-1";
 		samsung,pin-function = <EXYNOS_PIN_FUNC_2>;
 		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
 		samsung,pin-drv = <0>;
