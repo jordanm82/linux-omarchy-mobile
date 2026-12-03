@@ -54,6 +54,22 @@
 		};
 	};
 
+	/*
+	 * The 4558 mAh pack (Google's caiman google,battery data). The charger
+	 * driver enforces caiman's temperature-banded step-charging table
+	 * (4.20/4.30/4.35/4.48 V) up to these limits only while its
+	 * temperature guard is enabled; without the guard it keeps the
+	 * bootloader's 4.35 V float voltage.
+	 */
+	battery: battery {
+		compatible = "simple-battery";
+		charge-full-design-microamp-hours = <4558000>;
+		voltage-max-design-microvolt = <4480000>;
+		voltage-min-design-microvolt = <3250000>;
+		constant-charge-voltage-max-microvolt = <4480000>;
+		constant-charge-current-max-microamp = <3000000>;
+	};
+
 	gpio-keys {
 		compatible = "gpio-keys";
 
@@ -874,6 +890,7 @@
 	charger: charger@69 {
 		compatible = "maxim,max77779-charger";
 		reg = <0x69>;
+		monitored-battery = <&battery>;
 	};
 };
 
