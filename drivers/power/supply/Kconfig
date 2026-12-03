@@ -476,15 +476,28 @@ config CHARGER_MAX77779
 	depends on I2C
 	depends on OF
 	depends on REGULATOR
+	select LINEAR_RANGES
 	select REGMAP_I2C
 	help
-	  Say Y or M here to report the state of the charger in the Maxim
-	  MAX77779 power management IC, found in the Google Pixel 9a, and
-	  to let userspace stop and restart charging. The charger keeps
-	  its own (OTP) charge current and voltage; the driver only reads
-	  them. It also supplies VBUS to a device on the USB port.
+	  Say Y or M here to control the battery charger in the Maxim
+	  MAX77779 power management IC, found in the Google Pixel 9 series.
+	  Tracks the Type-C source's negotiated USB input current limit,
+	  exposes charge inhibit and optional temperature-guarded step
+	  charging, and supplies VBUS to a device on the USB port.
 
 	  The module is named max77779_charger.
+
+config CHARGER_MAX77779_KUNIT_TEST
+	bool "KUnit tests for the MAX77779 charger driver" if !KUNIT_ALL_TESTS
+	depends on CHARGER_MAX77779 && KUNIT
+	depends on KUNIT=y || CHARGER_MAX77779=m
+	default KUNIT_ALL_TESTS
+	help
+	  KUnit tests for the MAX77779 charger driver's register quantization
+	  (rounding down) and battery temperature guard tables, hysteresis,
+	  voltage tiers, and read-back verification.
+
+	  The tests are built into the driver. They touch no hardware.
 
 config BATTERY_MAX1720X
 	tristate "Maxim MAX17201/MAX17205 Fuel Gauge"
