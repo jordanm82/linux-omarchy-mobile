@@ -398,6 +398,8 @@ struct aoc_alsa_stream {
 	struct workqueue_struct *incall_period_wq;
 	struct workqueue_struct *voip_period_wq;
 	struct work_struct pcm_period_work;
+	struct mutex prestart_lock;
+	unsigned int prestart_bytes;
 };
 
 bool aoc_support_interrupt_idx(int idx);

@@ -9,6 +9,7 @@
 #include <linux/dma-mapping.h>
 #include <linux/module.h>
 #include <linux/platform_device.h>
+#include <linux/uio.h>
 #include <linux/version.h>
 
 #include "aoc_alsa.h"
@@ -345,10 +346,14 @@ void aoc_pcm_isr(struct aoc_service_dev *dev)
 
 static void snd_aoc_pcm_free(struct snd_pcm_runtime *runtime)
 {
+	struct aoc_alsa_stream *alsa_stream = runtime->private_data;
+
 	pr_debug("Freeing up alsa stream here ..\n");
 	pr_debug("%s:", __func__);
 
-	kfree(runtime->private_data);
+	if (alsa_stream)
+		mutex_destroy(&alsa_stream->prestart_lock);
+	kfree(alsa_stream);
 	runtime->private_data = NULL;
 }
 
@@ -418,6 +423,7 @@ static int snd_aoc_pcm_open(struct snd_soc_component *component,
 
 	INIT_WORK(&alsa_stream->free_aoc_service_work, free_aoc_service_work_handler);
 	INIT_WORK(&alsa_stream->pcm_period_work, aoc_pcm_period_work_handler);
+	mutex_init(&alsa_stream->prestart_lock);
 	scnprintf(wqname, sizeof(wqname), "alsa_pcm_period_work_%d", alsa_stream->idx);
 	alsa_stream->pcm_period_wq =
 		alloc_ordered_workqueue("%s", WQ_HIGHPRI, wqname);
@@ -538,6 +544,7 @@ static int snd_aoc_pcm_close(struct snd_soc_component *component,
 			pr_err("ERR: fail to stop alsa stream\n");
 	}
 
+	alsa_stream->prestart_bytes = 0;
 	alsa_stream->period_size = 0;
 	alsa_stream->buffer_size = 0;
 
@@ -593,6 +600,13 @@ static int snd_aoc_pcm_hw_params(struct snd_soc_component *component,
 static int snd_aoc_pcm_hw_free(struct snd_soc_component *component,
 			       struct snd_pcm_substream *substream)
 {
+	struct aoc_alsa_stream *alsa_stream = substream->runtime->private_data;
+
+	if (alsa_stream) {
+		mutex_lock(&alsa_stream->prestart_lock);
+		alsa_stream->prestart_bytes = 0;
+		mutex_unlock(&alsa_stream->prestart_lock);
+	}
 	return snd_pcm_lib_free_pages(substream);
 }
 
@@ -610,6 +624,10 @@ static int snd_aoc_pcm_prepare(struct snd_soc_component *component,
 
 	if (mutex_lock_interruptible(&chip->audio_mutex))
 		return -EINTR;
+
+	mutex_lock(&alsa_stream->prestart_lock);
+	alsa_stream->prestart_bytes = 0;
+	mutex_unlock(&alsa_stream->prestart_lock);
 
 	dev = alsa_stream->dev;
 	if (!dev) {
@@ -689,6 +707,56 @@ out:
 	return err;
 }
 
+/*
+ * Flush staged pre-start playback PCM frames once AoC has accepted START.
+ * AoC drops bytes written to the downstream ring prior to
+ * CMD_AUDIO_OUTPUT_SOURCE(on=1) by advancing read to written with no IRQ.
+ * Caller holds alsa_stream->prestart_lock.
+ */
+static int aoc_pcm_flush_prestart(struct aoc_alsa_stream *alsa_stream)
+{
+	struct snd_pcm_runtime *runtime = alsa_stream->substream->runtime;
+	struct aoc_service_dev *dev = alsa_stream->dev;
+	unsigned int pending = alsa_stream->prestart_bytes;
+	unsigned long avail;
+	ssize_t written;
+
+	alsa_stream->prestart_bytes = 0;
+	if (!dev)
+		return -EIO;
+
+	alsa_stream->hw_ptr_base = aoc_ring_bytes_read(dev->service, AOC_DOWN);
+	alsa_stream->prev_consumed = alsa_stream->hw_ptr_base;
+
+	if (!pending)
+		return 0;
+
+	if (!runtime->dma_area || pending > runtime->dma_bytes) {
+		pr_err("ERR: invalid pre-start playback buffer (%u / %zu)\n",
+		       pending, runtime->dma_bytes);
+		return -EFAULT;
+	}
+
+	avail = aoc_ring_bytes_available_to_write(dev->service, AOC_DOWN);
+	if (unlikely(avail < pending)) {
+		pr_err("ERR: inconsistent ring space on start, avail = %lu, pending = %u (%s down ring: written %zu, read %zu)\n",
+		       avail, pending, dev_name(&dev->dev),
+		       aoc_ring_bytes_written(dev->service, AOC_DOWN),
+		       aoc_ring_bytes_read(dev->service, AOC_DOWN));
+		return -EFAULT;
+	}
+
+	written = aoc_service_write(dev, runtime->dma_area, pending, NONBLOCKING);
+	if (written != pending) {
+		pr_err("ERR: unwritten pre-start data - %zd bytes\n",
+		       (ssize_t)pending - written);
+		return -EFAULT;
+	}
+
+	aoc_pcm_ring_log(alsa_stream, "flushed");
+	return 0;
+}
+
 /* Trigger callback */
 static int snd_aoc_pcm_trigger(struct snd_soc_component *component,
 			       struct snd_pcm_substream *substream, int cmd)
@@ -707,8 +775,19 @@ static int snd_aoc_pcm_trigger(struct snd_soc_component *component,
 			err = aoc_audio_start(alsa_stream);
 			aoc_pcm_ring_log(alsa_stream, "started");
 			if (err == 0) {
-				alsa_stream->running = 1;
-				alsa_stream->draining = 1;
+				mutex_lock(&alsa_stream->prestart_lock);
+				if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK &&
+				    alsa_stream->stream_type == NORMAL)
+					err = aoc_pcm_flush_prestart(alsa_stream);
+				if (err == 0) {
+					alsa_stream->running = 1;
+					alsa_stream->draining = 1;
+				}
+				mutex_unlock(&alsa_stream->prestart_lock);
+				if (err != 0) {
+					aoc_audio_stop(alsa_stream);
+					aoc_timer_stop(alsa_stream);
+				}
 			} else {
 				pr_err("ERR:%d fail to START stream\n", err);
 			}
@@ -730,8 +809,11 @@ static int snd_aoc_pcm_trigger(struct snd_soc_component *component,
 			err = aoc_audio_stop(alsa_stream);
 			if (err != 0)
 				pr_err("ERR:%d fail to STOP stream\n", err);
-			alsa_stream->running = 0;
 		}
+		mutex_lock(&alsa_stream->prestart_lock);
+		alsa_stream->running = 0;
+		alsa_stream->prestart_bytes = 0;
+		mutex_unlock(&alsa_stream->prestart_lock);
 		break;
 	default:
 		err = -EINVAL;
@@ -747,6 +829,34 @@ static int snd_aoc_pcm_playback_copy_user(struct snd_pcm_substream *substream, i
 	struct snd_pcm_runtime *runtime = substream->runtime;
 	struct aoc_alsa_stream *alsa_stream = runtime->private_data;
 	int err = 0;
+
+	if (!count)
+		return 0;
+
+	mutex_lock(&alsa_stream->prestart_lock);
+	if (alsa_stream->stream_type == NORMAL && !alsa_stream->running) {
+		unsigned long limit = min_t(unsigned long, alsa_stream->buffer_size,
+					    runtime->dma_bytes);
+
+		if (!runtime->dma_area || pos > limit || count > limit - pos) {
+			pr_err("ERR: pre-start write out of bounds (pos=%lu count=%lu limit=%lu)\n",
+			       pos, count, limit);
+			err = -EFAULT;
+		} else {
+			if (pos > alsa_stream->prestart_bytes)
+				memset(runtime->dma_area + alsa_stream->prestart_bytes, 0,
+				       pos - alsa_stream->prestart_bytes);
+			if (copy_from_iter(runtime->dma_area + pos, count, buf) != count) {
+				pr_err("ERR: playback data not read from user space\n");
+				err = -EFAULT;
+			} else {
+				alsa_stream->prestart_bytes = pos + count;
+			}
+		}
+		mutex_unlock(&alsa_stream->prestart_lock);
+		return err;
+	}
+	mutex_unlock(&alsa_stream->prestart_lock);
 
 	err = aoc_audio_write(alsa_stream, buf, count);
 	if (err)
